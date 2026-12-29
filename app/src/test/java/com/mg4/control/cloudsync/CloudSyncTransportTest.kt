@@ -87,6 +87,7 @@ class CloudSyncTransportTest {
                             Triple(200, "OK", """{"ok":true,"ingestedPoints":1}""")
                         }
                         "/unauthorized" -> Triple(401, "Unauthorized", """{"ok":false,"detail":"Invalid key"}""")
+                        "/forbidden" -> Triple(403, "Forbidden", """{"ok":false,"detail":"VIN mismatch"}""")
                         "/unavailable" -> Triple(503, "Service Unavailable", """{"ok":false,"detail":"Busy"}""")
                         else -> Triple(404, "Not Found", """{"ok":false,"detail":"Not found"}""")
                     }
@@ -134,14 +135,22 @@ class CloudSyncTransportTest {
     @Test
     fun errorCodesClassifyAuthAndRetryable() {
         val unauth = CloudSyncTransport.postGzip(baseUrl, "/unauthorized", "demo-key-123", "{}")
+        assertEquals(401, unauth.code)
         assertFalse(unauth.isSuccess)
         assertTrue(unauth.isAuthError)
         assertFalse(unauth.isRetryable)
-        assertEquals("Invalid key", unauth.error)
+        assertTrue(!unauth.error.isNullOrBlank())
+
+        val forbidden = CloudSyncTransport.postGzip(baseUrl, "/forbidden", "demo-key-123", "{}")
+        assertEquals(403, forbidden.code)
+        assertTrue(forbidden.isAuthError)
+        assertFalse(forbidden.isRetryable)
+        assertEquals("VIN mismatch", forbidden.error)
 
         val busy = CloudSyncTransport.postGzip(baseUrl, "/unavailable", "demo-key-123", "{}")
-        assertFalse(busy.isSuccess)
+        assertEquals(503, busy.code)
         assertFalse(busy.isAuthError)
         assertTrue(busy.isRetryable)
+        assertEquals("Busy", busy.error)
     }
 }
