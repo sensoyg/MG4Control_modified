@@ -2572,4 +2572,41 @@
     <string name="new_year_title">Bonne année %1$d !</string>
     <string name="new_year_thanks">Merci d’utiliser MG4Control. Bonne route !</string>
     <string name="new_year_touch">Touchez l’écran pour continuer</string>
+
+    <!-- Synchronisation cloud MG Takip -->
+    <string name="cloud_sync_card_title">MG Takip · Synchronisation cloud</string>
+    <string name="cloud_sync_title">Synchronisation MG Takip</string>
+    <string name="cloud_sync_dialog_subtitle">Envoi 1 Hz vers votre serveur personnel (clé d’écriture seule)</string>
+    <string name="cloud_sync_enable_label">Activer l’envoi continu</string>
+    <string name="cloud_sync_btn_config">Configurer</string>
+    <string name="cloud_sync_btn_history">Envoyer l’historique</string>
+    <string name="cloud_sync_field_url">URL du serveur</string>
+    <string name="cloud_sync_field_key">Clé d’appareil (X-Device-Key)</string>
+    <string name="cloud_sync_key_keep_fmt">Vide = conserver (%1$s)</string>
+    <string name="cloud_sync_field_vin">VIN (facultatif)</string>
+    <string name="cloud_sync_field_vin_hint">Laissez vide si la clé est déjà liée au VIN côté serveur.</string>
+    <string name="cloud_sync_field_interval">Intervalle d’envoi</string>
+    <string name="cloud_sync_test">Tester</string>
+    <string name="cloud_sync_testing">Test en cours…</string>
+    <string name="cloud_sync_test_ok">✓ Connexion réussie</string>
+    <string name="cloud_sync_test_fail_fmt">Échec : %1$s</string>
+    <string name="cloud_sync_missing_fields">Renseignez l’URL du serveur et la clé d’appareil.</string>
+    <string name="cloud_sync_import_file">Importer fichier</string>
+    <string name="cloud_sync_write_template">Écrire modèle</string>
+    <string name="cloud_sync_import_title">Importer mg4control_mgtakip.txt</string>
+    <string name="cloud_sync_import_none_fmt">Aucune configuration lisible trouvée dans %1$s.</string>
+    <string name="cloud_sync_import_done">Configuration MG Takip importée.</string>
+    <string name="cloud_sync_template_title">Modèle mg4control_mgtakip.txt</string>
+    <string name="cloud_sync_template_subtitle">Remplissez ce fichier sur PC puis importez-le dans MG4Control.</string>
+    <string name="cloud_sync_template_done">Modèle enregistré.</string>
+    <string name="cloud_sync_template_c1">Configuration MG Takip (serveur personnel)</string>
+    <string name="cloud_sync_template_c2">Copiez server_url et la clé X-Device-Key depuis le panneau web.</string>
+    <string name="cloud_sync_template_c3">vin peut rester vide si la clé est liée à votre véhicule.</string>
+    <string name="cloud_sync_history_sending">Envoi de l’historique…</string>
+    <string name="cloud_sync_history_ok_fmt">✓ Historique envoyé (%1$d trajets, %2$d charges)</string>
+    <string name="cloud_sync_history_fail_fmt">Échec d’envoi : %1$s</string>
+    <string name="cloud_sync_status_unconfigured">Non configuré — appuyez sur Configurer</string>
+    <string name="cloud_sync_status_disabled_fmt">Désactivé · %1$d point(s) en attente</string>
+    <string name="cloud_sync_status_active_fmt">Actif · file : %1$d · envoyés : %2$d · dernier : %3$s</string>
+    <string name="cloud_sync_status_error_fmt">Erreur (%3$s) · file : %1$d · envoyés : %2$d</string>
 </resources>

@@ -280,6 +280,8 @@ class MG4ControlService : Service() {
         ClusterModuleOverlay.refresh(applicationContext, "démarrage du service")
         // Pop-up de charge : suit la charge si l'option (cachée par défaut) est active.
         ChargeMonitor.refresh(applicationContext)
+        // MG Takip öz sunucu bulut eşitleme (yalnızca online sürümde ve kullanıcı açınca çalışır).
+        com.mg4.control.cloudsync.CloudSyncManager.startIfEnabled(applicationContext)
         // Vérification de mise à jour, cinq secondes après le démarrage automatique.
         //
         // Pourquoi attendre du tout : à t=0 la liaison données de la voiture n'est pas encore
@@ -391,6 +393,7 @@ class MG4ControlService : Service() {
         panneauClimSaic.stop()
         ImmersiveApps.unwatch(this)          // issue #248
         ClusterModuleOverlay.stop()
+        com.mg4.control.cloudsync.CloudSyncManager.stop()
     }
 
     // POST_NOTIFICATIONS n'existe qu'à partir d'Android 13 ; la voiture est en Android 9.
@@ -407,6 +410,7 @@ class MG4ControlService : Service() {
             ProjectionHvacZone.refresh(this)
             panneauClimSaic.actualiser()
             ClusterModuleOverlay.refresh(this, "mode Garage")
+            com.mg4.control.cloudsync.CloudSyncManager.refresh(this)
             return START_STICKY
         }
         if (handleAdvancedShortcutIntent(intent)) return START_STICKY

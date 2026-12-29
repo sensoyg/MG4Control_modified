@@ -121,6 +121,8 @@ class SettingsFragment : Fragment() {
     private var majCarteCombine: (() -> Unit)? = null
     /** Liste des applications de l'API Profils (#288), refaite au retour sur l'écran. */
     private var listeApiProfils: LinearLayout? = null
+    /** Refreshes MG Takip Cloud Sync status text and toggle state. */
+    private var refreshCloudSyncUi: (() -> Unit)? = null
 
     companion object {
         private const val STATE_CATEGORY = "settings_category"
@@ -1359,6 +1361,7 @@ class SettingsFragment : Fragment() {
         // En dernier : le rail masque un onglet dont la page n'a plus rien de visible, il doit
         // donc être câblé APRÈS toutes les décisions de visibilité ci-dessus (build offline,
         // firmware sans extinction véhicule…), sinon le décompte serait faux.
+        setupCloudSync(view)
         setupFirmwareChips(view)
         setupDataUsage(view)
         bindCategoryRail(view, savedInstanceState)
@@ -1534,10 +1537,113 @@ class SettingsFragment : Fragment() {
             })
     }
 
+    private fun setupCloudSync(view: View) {
+        val card = view.findViewById<View>(R.id.card_cloud_sync) ?: return
+        if (BuildConfig.OFFLINE) {
+            card.visibility = View.GONE
+            return
+        }
+        val statusTv = view.findViewById<TextView>(R.id.tv_cloud_sync_status)
+        val toggle = view.findViewById<Switch>(R.id.switch_cloud_sync)
+        val btnConfig = view.findViewById<MaterialButton>(R.id.btn_cloud_sync_config)
+        val btnHistory = view.findViewById<MaterialButton>(R.id.btn_cloud_sync_history)
+
+        var updating = false
+        fun refreshUi() {
+            val ctx = context ?: return
+            val cfg = com.mg4.control.cloudsync.CloudSyncStore.read(ctx)
+            updating = true
+            toggle.isChecked = cfg.enabled && cfg.isConfigured
+            updating = false
+            statusTv.text = com.mg4.control.cloudsync.CloudSyncDialog.statusSummary(ctx)
+            btnHistory.isEnabled = cfg.isConfigured
+            btnHistory.alpha = if (cfg.isConfigured) 1f else 0.45f
+        }
+
+        fun openDialog() {
+            val ctx = context ?: return
+            com.mg4.control.cloudsync.CloudSyncDialog.show(
+                ctx = ctx,
+                onImportFile = {
+                    val c = context ?: return@show
+                    importDialog = ImportDialog(
+                        c,
+                        com.mg4.control.cloudsync.CloudSyncConfigFile.FILE_NAME,
+                        parcourir = { choisirFichier.launch(arrayOf("text/plain", "*/*")) },
+                        titre = getString(R.string.cloud_sync_import_title),
+                    ) { text, source ->
+                        val ctx2 = context ?: return@ImportDialog
+                        com.mg4.control.cloudsync.CloudSyncDialog.applyImportedFile(ctx2, text, source) { refreshUi() }
+                    }.also { it.ouvrir() }
+                },
+                onExportTemplate = {
+                    val c = context ?: return@show
+                    exportDialog = ExportDialog(
+                        c,
+                        titre = getString(R.string.cloud_sync_template_title),
+                        sousTitre = getString(R.string.cloud_sync_template_subtitle),
+                        bouton = getString(R.string.cloud_sync_write_template),
+                        titreFait = getString(R.string.cloud_sync_template_done),
+                        fichiers = {
+                            listOf(
+                                com.mg4.control.cloudsync.CloudSyncConfigFile.FILE_NAME to
+                                    com.mg4.control.cloudsync.CloudSyncDialog.buildTemplate(c)
+                            )
+                        },
+                        parcourir = { choisirDossier.launch(null) },
+                    ).also { it.ouvrir() }
+                },
+                onSaved = { refreshUi() },
+            )
+        }
+
+        toggle.setOnCheckedChangeListener { _, checked ->
+            if (updating) return@setOnCheckedChangeListener
+            val ctx = context ?: return@setOnCheckedChangeListener
+            val cfg = com.mg4.control.cloudsync.CloudSyncStore.read(ctx)
+            if (checked && !cfg.isConfigured) {
+                updating = true
+                toggle.isChecked = false
+                updating = false
+                openDialog()
+                return@setOnCheckedChangeListener
+            }
+            com.mg4.control.cloudsync.CloudSyncStore.setEnabled(ctx, checked)
+            com.mg4.control.cloudsync.CloudSyncManager.refresh(ctx)
+            refreshUi()
+        }
+
+        btnConfig.setOnClickListener { openDialog() }
+
+        btnHistory.setOnClickListener {
+            val ctx = context ?: return@setOnClickListener
+            btnHistory.isEnabled = false
+            Toast.makeText(ctx, getString(R.string.cloud_sync_history_sending), Toast.LENGTH_SHORT).show()
+            com.mg4.control.cloudsync.CloudSyncManager.uploadHistory(ctx) { res, trips, charges ->
+                if (!isAdded) return@uploadHistory
+                btnHistory.isEnabled = true
+                if (res.isSuccess) {
+                    Toast.makeText(ctx, getString(R.string.cloud_sync_history_ok_fmt, trips, charges), Toast.LENGTH_LONG).show()
+                } else {
+                    val detail = if (res.code < 0) (res.error ?: "network") else "HTTP ${res.code} · ${res.error.orEmpty()}"
+                    Toast.makeText(ctx, getString(R.string.cloud_sync_history_fail_fmt, detail), Toast.LENGTH_LONG).show()
+                }
+                refreshUi()
+            }
+        }
+
+        refreshCloudSyncUi = ::refreshUi
+        refreshUi()
+    }
+
     override fun onResume() {
         super.onResume()
         majApiProfils()
         majCarteCombine?.invoke()
+        refreshCloudSyncUi?.invoke()
+        if (!BuildConfig.OFFLINE) {
+            com.mg4.control.cloudsync.CloudSyncManager.onChange = { refreshCloudSyncUi?.invoke() }
+        }
         if (combineDeplie && pageInterfaceVisible()) apercuCombine?.demarrer()
     }
 
@@ -1609,11 +1715,14 @@ class SettingsFragment : Fragment() {
     private fun pageInterfaceVisible(): Boolean = view?.findViewById<View>(R.id.page_set_ui)?.visibility == View.VISIBLE
 
     override fun onPause() {
+        com.mg4.control.cloudsync.CloudSyncManager.onChange = null
         apercuCombine?.arreter()
         super.onPause()
     }
 
     override fun onDestroyView() {
+        com.mg4.control.cloudsync.CloudSyncManager.onChange = null
+        refreshCloudSyncUi = null
         apercuCombine?.arreter()
         apercuCombine = null
         majCarteCombine = null

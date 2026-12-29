@@ -65,6 +65,7 @@ object EnergyReader {
     private const val PROP_PLUG_DC_INVALID = 0x2140f456
     private const val PROP_PACK_VOLTAGE = 0x2160f406
     private const val PROP_PACK_CURRENT = 0x2160f407
+    private const val PROP_BATTERY_TEMP = 0x2160f43c
     private const val PROP_RANGE = 0x2140f41c
     /** Statique, en Wh d'après AOSP. Gardée par `CAR_INFO`. */
     private const val PROP_BATTERY_CAPACITY = 0x11600106
@@ -263,6 +264,15 @@ object EnergyReader {
      */
     fun dischargeKw(): Float? =
         PowerIntegrator.batteryPowerKw(float(PROP_PACK_VOLTAGE), float(PROP_PACK_CURRENT))
+
+    /** Read-only pack voltage in volts (filtered against sentinels). */
+    fun packVoltageV(): Float? = float(PROP_PACK_VOLTAGE)?.takeIf { it in 100f..600f }
+
+    /** Read-only pack current in amperes (negative during charging/regen). */
+    fun packCurrentA(): Float? = float(PROP_PACK_CURRENT)?.takeIf { it in -600f..600f }
+
+    /** Read-only battery pack temperature in °C (`0x2160f43c` from EnergyProbe). */
+    fun batteryTempC(): Float? = float(PROP_BATTERY_TEMP)?.takeIf { it in -40f..85f }
 
     /**
      * Capacité de la batterie annoncée par le véhicule, en kWh — `null` si la propriété ne répond

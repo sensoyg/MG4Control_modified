@@ -2533,4 +2533,41 @@
     <string name="new_year_title">Mutlu yıllar %1$d!</string>
     <string name="new_year_thanks">MG4Control’ü kullandığınız için teşekkürler. İyi yolculuklar!</string>
     <string name="new_year_touch">Devam etmek için ekrana dokunun</string>
+
+    <!-- MG Takip Bulut Eşitleme -->
+    <string name="cloud_sync_card_title">MG Takip · Bulut Eşitleme</string>
+    <string name="cloud_sync_title">MG Takip Bulut Eşitleme</string>
+    <string name="cloud_sync_dialog_subtitle">Kendi sunucunuza 1 Hz telemetri gönderimi (yalnızca yazma anahtarı)</string>
+    <string name="cloud_sync_enable_label">Canlı gönderimi etkinleştir</string>
+    <string name="cloud_sync_btn_config">Yapılandır</string>
+    <string name="cloud_sync_btn_history">Geçmişi Gönder</string>
+    <string name="cloud_sync_field_url">Sunucu URL</string>
+    <string name="cloud_sync_field_key">Cihaz Anahtarı (X-Device-Key)</string>
+    <string name="cloud_sync_key_keep_fmt">Boş = mevcut anahtarı koru (%1$s)</string>
+    <string name="cloud_sync_field_vin">VIN (opsiyonel)</string>
+    <string name="cloud_sync_field_vin_hint">Anahtar sunucuda aracınıza bağlıysa boş bırakabilirsiniz.</string>
+    <string name="cloud_sync_field_interval">Gönderim aralığı</string>
+    <string name="cloud_sync_test">Test Et</string>
+    <string name="cloud_sync_testing">Test ediliyor…</string>
+    <string name="cloud_sync_test_ok">✓ Bağlantı başarılı</string>
+    <string name="cloud_sync_test_fail_fmt">Başarısız: %1$s</string>
+    <string name="cloud_sync_missing_fields">Sunucu URL ve cihaz anahtarını girin.</string>
+    <string name="cloud_sync_import_file">Dosyadan Al</string>
+    <string name="cloud_sync_write_template">Şablon Yaz</string>
+    <string name="cloud_sync_import_title">mg4control_mgtakip.txt içe aktar</string>
+    <string name="cloud_sync_import_none_fmt">%1$s içinde okunabilir ayar bulunamadı.</string>
+    <string name="cloud_sync_import_done">MG Takip ayarları içe aktarıldı.</string>
+    <string name="cloud_sync_template_title">mg4control_mgtakip.txt şablonu</string>
+    <string name="cloud_sync_template_subtitle">Bu dosyayı bilgisayarda doldurup MG4Control içine aktarın.</string>
+    <string name="cloud_sync_template_done">Şablon kaydedildi.</string>
+    <string name="cloud_sync_template_c1">MG Takip öz sunucu yapılandırması</string>
+    <string name="cloud_sync_template_c2">Web panelinden server_url ve X-Device-Key bilgisini kopyalayın.</string>
+    <string name="cloud_sync_template_c3">Anahtar aracınıza bağlıysa vin boş kalabilir.</string>
+    <string name="cloud_sync_history_sending">Geçmiş gönderiliyor…</string>
+    <string name="cloud_sync_history_ok_fmt">✓ Geçmiş gönderildi (%1$d yolculuk, %2$d şarj)</string>
+    <string name="cloud_sync_history_fail_fmt">Gönderim hatası: %1$s</string>
+    <string name="cloud_sync_status_unconfigured">Yapılandırılmadı — Yapılandır’a dokunun</string>
+    <string name="cloud_sync_status_disabled_fmt">Kapalı · %1$d nokta kuyrukta</string>
+    <string name="cloud_sync_status_active_fmt">Aktif · kuyruk: %1$d · gönderilen: %2$d · son: %3$s</string>
+    <string name="cloud_sync_status_error_fmt">Hata (%3$s) · kuyruk: %1$d · gönderilen: %2$d</string>
 </resources>

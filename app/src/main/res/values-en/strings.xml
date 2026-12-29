@@ -2533,4 +2533,41 @@
     <string name="new_year_title">Happy New Year %1$d!</string>
     <string name="new_year_thanks">Thank you for using MG4Control. Safe travels!</string>
     <string name="new_year_touch">Touch the screen to continue</string>
+
+    <!-- MG Takip Cloud Sync -->
+    <string name="cloud_sync_card_title">MG Takip · Cloud Sync</string>
+    <string name="cloud_sync_title">MG Takip Cloud Sync</string>
+    <string name="cloud_sync_dialog_subtitle">1 Hz telemetry upload to your self-hosted server (write-only key)</string>
+    <string name="cloud_sync_enable_label">Enable live upload</string>
+    <string name="cloud_sync_btn_config">Configure</string>
+    <string name="cloud_sync_btn_history">Upload history</string>
+    <string name="cloud_sync_field_url">Server URL</string>
+    <string name="cloud_sync_field_key">Device key (X-Device-Key)</string>
+    <string name="cloud_sync_key_keep_fmt">Blank = keep (%1$s)</string>
+    <string name="cloud_sync_field_vin">VIN (optional)</string>
+    <string name="cloud_sync_field_vin_hint">Leave blank if the device key is bound to your VIN on the server.</string>
+    <string name="cloud_sync_field_interval">Upload interval</string>
+    <string name="cloud_sync_test">Test</string>
+    <string name="cloud_sync_testing">Testing…</string>
+    <string name="cloud_sync_test_ok">✓ Connected</string>
+    <string name="cloud_sync_test_fail_fmt">Failed: %1$s</string>
+    <string name="cloud_sync_missing_fields">Enter both server URL and device key.</string>
+    <string name="cloud_sync_import_file">Import file</string>
+    <string name="cloud_sync_write_template">Write template</string>
+    <string name="cloud_sync_import_title">Import mg4control_mgtakip.txt</string>
+    <string name="cloud_sync_import_none_fmt">No readable configuration found in %1$s.</string>
+    <string name="cloud_sync_import_done">MG Takip configuration imported.</string>
+    <string name="cloud_sync_template_title">Template mg4control_mgtakip.txt</string>
+    <string name="cloud_sync_template_subtitle">Fill this file on a computer, then import it in MG4Control.</string>
+    <string name="cloud_sync_template_done">Template saved.</string>
+    <string name="cloud_sync_template_c1">MG Takip self-hosted server configuration</string>
+    <string name="cloud_sync_template_c2">Copy server_url and the X-Device-Key from the web dashboard.</string>
+    <string name="cloud_sync_template_c3">vin can be left blank if the key is bound to your car.</string>
+    <string name="cloud_sync_history_sending">Uploading history…</string>
+    <string name="cloud_sync_history_ok_fmt">✓ History uploaded (%1$d trips, %2$d charges)</string>
+    <string name="cloud_sync_history_fail_fmt">Upload failed: %1$s</string>
+    <string name="cloud_sync_status_unconfigured">Not configured — tap Configure</string>
+    <string name="cloud_sync_status_disabled_fmt">Paused · %1$d queued</string>
+    <string name="cloud_sync_status_active_fmt">Active · queued: %1$d · sent: %2$d · last: %3$s</string>
+    <string name="cloud_sync_status_error_fmt">Error (%3$s) · queued: %1$d · sent: %2$d</string>
 </resources>
