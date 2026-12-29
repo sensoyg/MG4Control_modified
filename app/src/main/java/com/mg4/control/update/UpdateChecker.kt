@@ -24,7 +24,7 @@ object UpdateChecker {
     private const val TAG = "MG4_UPDATE"
 
     private const val GITHUB_API_URL =
-        "https://api.github.com/repos/SliDeeN/MG4Control/releases/latest"
+        "https://api.github.com/repos/sensoyg/MG4Control_modified/releases/latest"
 
     /**
      * Canal beta : la LISTE des releases, pre-releases comprises.
@@ -35,7 +35,7 @@ object UpdateChecker {
      * correction publiee apres coup sur une ancienne branche casserait l'ordre chronologique.
      */
     private const val GITHUB_BETA_URL =
-        "https://api.github.com/repos/SliDeeN/MG4Control/releases?per_page=20"
+        "https://api.github.com/repos/sensoyg/MG4Control_modified/releases?per_page=20"
 
     /** Interrupteur « canal beta » — Reglages avances. Defaut false. */
     const val PREFS_SETTINGS = "mg4_settings"
@@ -44,9 +44,6 @@ object UpdateChecker {
     fun isBetaChannel(context: Context): Boolean =
         context.getSharedPreferences(PREFS_SETTINGS, Context.MODE_PRIVATE)
             .getBoolean(KEY_BETA_CHANNEL, false)
-
-    private const val GITLAB_API_URL =
-        "https://gitlab.com/api/v4/projects/SliDeeN%2Fmg4control/releases/permalink/latest"
 
     /**
      * Interrogations de GitHub avant de se rabattre sur GitLab, et délai entre elles.
@@ -123,9 +120,8 @@ object UpdateChecker {
                     }
                 }
                 val rel = release
-                    ?: fetchFromGitLab()
                     ?: run {
-                        AppLogger.w(TAG, "GitHub ($GITHUB_ESSAIS essais) et GitLab inaccessibles")
+                        AppLogger.w(TAG, "GitHub inaccessible ($GITHUB_ESSAIS essais)")
                         withContext(Dispatchers.Main) { onError?.invoke() }
                         return@launch
                     }
@@ -208,59 +204,6 @@ object UpdateChecker {
 
         } catch (e: Exception) {
             AppLogger.w(TAG, "GitHub inaccessible : ${e.message} → fallback GitLab")
-            null
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Requête GitLab (fallback)
-    // -------------------------------------------------------------------------
-
-    private fun fetchFromGitLab(): RawRelease? {
-        return try {
-            val conn = (URL(GITLAB_API_URL).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "MG4Control-Android")
-                connectTimeout = 10_000
-                readTimeout    = 10_000
-            }
-            if (conn.responseCode != 200) {
-                AppLogger.w(TAG, "GitLab réponse ${conn.responseCode}")
-                conn.disconnect()
-                return null
-            }
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            conn.disconnect()
-
-            val tagName = json.getString("tag_name")
-            val notes   = json.optString("description", "")
-
-            // Structure GitLab : assets.links[] (contrairement à assets[] sur GitHub)
-            // Le champ "name" est un libellé libre (ex: "MG4Control v1.2.0") — pas forcément
-            // le nom de fichier. On vérifie donc aussi l'URL elle-même en fallback.
-            val links  = json.optJSONObject("assets")?.optJSONArray("links") ?: return null
-            val apks = mutableListOf<Apk>()
-            for (i in 0 until links.length()) {
-                val link      = links.getJSONObject(i)
-                val linkName  = link.optString("name")
-                val linkUrl   = link.optString("direct_asset_url").ifEmpty {
-                    link.optString("url")
-                }
-                if (linkName.endsWith(".apk", ignoreCase = true)
-                    || linkUrl.contains(".apk", ignoreCase = true)) {
-                    // Le "name" GitLab est un libellé libre : on combine name + url pour
-                    // que la détection du flavor "online" fonctionne dans les deux cas.
-                    apks += Apk("$linkName $linkUrl", linkUrl, 0L)
-                }
-            }
-            val apk = selectApk(apks) ?: run {
-                AppLogger.w(TAG, "GitLab : aucun asset .apk trouvé dans les links")
-                return null
-            }
-            if (!ApkUrlPolicy.isAllowedLogged(apk.url, "GitLab")) return null
-            RawRelease(tagName, apk.url, tailleDistante(apk.url), notes, "GitLab")
-
-        } catch (e: Exception) {
-            AppLogger.w(TAG, "GitLab inaccessible : ${e.message}")
             null
         }
     }
