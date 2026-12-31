@@ -137,4 +137,19 @@ class CloudSyncPayloadTest {
         assertFalse(empty.hasAnyValue)
         assertNull(empty.serverUrl)
     }
+
+    @Test
+    fun telemetryPointSerializesReadyAndBoundaryMarker() {
+        val active = TelemetryPoint(ts = 2000L, ready = 1, readySessionId = "rdy_123")
+        assertTrue(active.hasUsefulData)
+        val activeJson = JSONObject(active.toJson())
+        assertEquals(1, activeJson.getInt("ready"))
+        assertEquals("rdy_123", activeJson.getString("readySessionId"))
+
+        val boundary = TelemetryPoint(ts = 3000L, ready = 0, readySessionId = "   ")
+        assertTrue(boundary.hasUsefulData)
+        val boundaryJson = JSONObject(boundary.toJson())
+        assertEquals(0, boundaryJson.getInt("ready"))
+        assertFalse(boundaryJson.has("readySessionId"))
+    }
 }

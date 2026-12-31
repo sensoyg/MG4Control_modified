@@ -49,9 +49,11 @@ data class TelemetryPoint(
     val driveMode: String? = null,
     val regenLevel: String? = null,
     val hvacSetpointC: Float? = null,
+    val ready: Int? = null,
+    val readySessionId: String? = null,
 ) {
     val hasUsefulData: Boolean
-        get() = soc != null || speedKmh != null || powerKw != null || (lat != null && lon != null)
+        get() = soc != null || speedKmh != null || powerKw != null || (lat != null && lon != null) || ready != null
 
     fun toJson(): String {
         val obj = JSONObject()
@@ -86,6 +88,8 @@ data class TelemetryPoint(
         driveMode?.takeIf { it.isNotBlank() }?.let { obj.put("driveMode", it) }
         regenLevel?.takeIf { it.isNotBlank() }?.let { obj.put("regenLevel", it) }
         putFloat(obj, "hvacSetpointC", hvacSetpointC)
+        ready?.let { obj.put("ready", it) }
+        readySessionId?.takeIf { it.isNotBlank() }?.let { obj.put("readySessionId", it) }
         return obj.toString()
     }
 }

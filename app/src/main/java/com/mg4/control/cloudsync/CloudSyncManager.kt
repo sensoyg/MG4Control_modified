@@ -70,7 +70,9 @@ object CloudSyncManager {
     private var queue: CloudSyncQueue? = null
     private var lastCharging: Boolean? = null
     private var lastReady: Boolean? = null
+    private var currentReadySessionId: String? = null
     private var tickCount = 0
+    private var lastSampleTsMs = 0L
     private var nextAllowedFlushElapsedMs = 0L
     private var currentBackoffMs = MIN_BACKOFF_MS
 
@@ -87,10 +89,17 @@ object CloudSyncManager {
             val prev = lastReady
             lastReady = ready
             updateGps(ready)
-            if (prev == true && !ready) {
-                // Trip just ended — grab final point and flush immediately.
-                sampleOnce(forceSlowRefresh = true)
+            if (ready && currentReadySessionId == null) {
+                currentReadySessionId = "rdy_${System.currentTimeMillis()}"
+            } else if (prev == true && !ready) {
+                // Trip just ended — grab final point under the ending READY session,
+                // then emit an explicit ready=0 boundary marker, and flush immediately.
+                sampleOnce(forceSlowRefresh = true, overrideReady = true)
+                currentReadySessionId = null
+                sampleOnce(forceSlowRefresh = false, overrideReady = false)
                 drainQueue(force = true)
+            } else if (!ready) {
+                currentReadySessionId = null
             }
             worker.removeCallbacks(sampleTask)
             worker.post(sampleTask)
@@ -168,6 +177,7 @@ object CloudSyncManager {
             }
             running = true
             lastReady = ReadyWatcher.ready
+            currentReadySessionId = if (ReadyWatcher.ready == true) "rdy_${System.currentTimeMillis()}" else null
             lastCharging = null
             tickCount = 0
             nextAllowedFlushElapsedMs = 0L
@@ -202,10 +212,12 @@ object CloudSyncManager {
     fun stop() {
         worker.post {
             if (!running) {
+                currentReadySessionId = null
                 updateStatus { it.copy(running = false) }
                 return@post
             }
             running = false
+            currentReadySessionId = null
             worker.removeCallbacks(sampleTask)
             worker.removeCallbacks(flushTask)
             ReadyWatcher.remove(readyListener)
@@ -231,13 +243,22 @@ object CloudSyncManager {
         }.getOrDefault(0)
     }
 
-    private fun sampleOnce(forceSlowRefresh: Boolean): Boolean? {
+    private fun sampleOnce(forceSlowRefresh: Boolean, overrideReady: Boolean? = null): Boolean? {
         val ctx = appContext ?: return null
         val q = queue ?: CloudSyncQueue(ctx).also { queue = it }
-        val nowMs = System.currentTimeMillis()
+        val rawNowMs = System.currentTimeMillis()
+        val nowMs = if (rawNowMs <= lastSampleTsMs) lastSampleTsMs + 1L else rawNowMs
+        lastSampleTsMs = nowMs
         val charging = EnergyReader.charging()
         val prevCharging = lastCharging
         lastCharging = charging
+
+        val effectiveReady = overrideReady ?: ReadyWatcher.ready
+        if (effectiveReady == true && currentReadySessionId == null) {
+            currentReadySessionId = "rdy_$nowMs"
+        } else if (effectiveReady == false && overrideReady == null) {
+            currentReadySessionId = null
+        }
 
         if (forceSlowRefresh || tickCount % SLOW_CACHE_EVERY_TICKS == 0) {
             refreshSlowCache(ctx)
@@ -291,6 +312,8 @@ object CloudSyncManager {
             driveMode = cachedDriveMode,
             regenLevel = cachedRegenLevel,
             hvacSetpointC = cachedHvacSetpointC,
+            ready = effectiveReady?.let { if (it) 1 else 0 },
+            readySessionId = if (effectiveReady == true) currentReadySessionId else null,
         )
 
         if (point.hasUsefulData) {
