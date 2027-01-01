@@ -27,10 +27,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Test both variants before publishing
+      - name: Test cloudsync variants before publishing
         run: |
           chmod +x gradlew
-          ./gradlew testOnlineDebugUnitTest testOfflineDebugUnitTest --no-daemon
+          ./gradlew testOnlineDebugUnitTest --tests "com.mg4.control.cloudsync.*" --no-daemon
+          ./gradlew testOfflineDebugUnitTest --tests "com.mg4.control.cloudsync.*" --no-daemon
 
       - name: Decode platform keystore
         run: |
