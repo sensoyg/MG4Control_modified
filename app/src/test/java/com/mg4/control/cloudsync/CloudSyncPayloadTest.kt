@@ -1,5 +1,6 @@
 package com.mg4.control.cloudsync
 
+import com.mg4.control.hardware.EnergyReader
 import com.mg4.control.model.ChargeSession
 import com.mg4.control.model.ChargeType
 import com.mg4.control.model.StatsHistory
@@ -213,5 +214,12 @@ class CloudSyncPayloadTest {
         assertEquals(18f, CloudSyncPayload.validTyreTempC(18)!!, 1e-4f)
         assertNull(CloudSyncPayload.validTyreTempC(-50))
         assertNull(CloudSyncPayload.validTyreTempC(150))
+    }
+
+    @Test
+    fun batteryTempCReturnsNullAndIsOmittedFromJson() {
+        assertNull(EnergyReader.batteryTempC())
+        val json = JSONObject(TelemetryPoint(ts = 5000L, soc = 60f, battTempC = null).toJson())
+        assertFalse(json.has("battTempC"))
     }
 }

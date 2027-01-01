@@ -85,7 +85,7 @@ object EnergyProbe {
         // 408,25 V × 12,8 A = 5,23 kW. Le courant est NÉGATIF quand la batterie se remplit.
         Signal("Tension batterie (V)", 0x2160f406, BMS_SERVICE),
         Signal("Courant batterie (A, négatif = charge)", 0x2160f407, BMS_SERVICE),
-        Signal("Température batterie (°C)", 0x2160f43c, BMS_SERVICE),
+        Signal("Courant d'entrée AC (A)", 0x2160f43c, BMS_SERVICE),
         Signal("Tension secteur (V)", 0x2160f43d, BMS_SERVICE),
         Signal("Prise connectée AOSP", 0x1120030b, null),
 

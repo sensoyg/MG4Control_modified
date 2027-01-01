@@ -65,7 +65,8 @@ object EnergyReader {
     private const val PROP_PLUG_DC_INVALID = 0x2140f456
     private const val PROP_PACK_VOLTAGE = 0x2160f406
     private const val PROP_PACK_CURRENT = 0x2160f407
-    private const val PROP_BATTERY_TEMP = 0x2160f43c
+    // 0x2160f43c (A) and 0x2160f43d (V) are onboard charger AC input current/voltage per SAIC
+    // VehicleChargingBinder, NOT HV traction battery temperature.
     private const val PROP_RANGE = 0x2140f41c
     /** Statique, en Wh d'après AOSP. Gardée par `CAR_INFO`. */
     private const val PROP_BATTERY_CAPACITY = 0x11600106
@@ -271,8 +272,12 @@ object EnergyReader {
     /** Read-only pack current in amperes (negative during charging/regen). */
     fun packCurrentA(): Float? = float(PROP_PACK_CURRENT)?.takeIf { it in -600f..600f }
 
-    /** Read-only battery pack temperature in °C (`0x2160f43c` from EnergyProbe). */
-    fun batteryTempC(): Float? = float(PROP_BATTERY_TEMP)?.takeIf { it in -40f..85f }
+    /**
+     * HV traction battery temperature in °C. Always returns `null` because MG4 AAOS 9 VHAL does not
+     * publish a valid battery pack temperature (`0x2160f43c` is onboard charger AC input current in A),
+     * preventing misleading `0.0 °C` or AC-current readings from being reported as temperature.
+     */
+    fun batteryTempC(): Float? = null
 
     /**
      * Capacité de la batterie annoncée par le véhicule, en kWh — `null` si la propriété ne répond
