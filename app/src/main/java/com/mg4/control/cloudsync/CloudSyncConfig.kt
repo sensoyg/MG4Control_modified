@@ -14,6 +14,7 @@ data class CloudSyncSettings(
     val deviceKey: String = "",
     val vin: String = "",
     val flushIntervalSec: Int = DEFAULT_FLUSH_INTERVAL_SEC,
+    val allowRemoteCommands: Boolean = true,
 ) {
     val isConfigured: Boolean
         get() = serverUrl.isNotBlank() && deviceKey.isNotBlank()
@@ -58,6 +59,7 @@ object CloudSyncConfigFile {
         val deviceKey: String? = null,
         val vin: String? = null,
         val flushIntervalSec: Int? = null,
+        val allowRemoteCommands: Boolean? = null,
     ) {
         val hasAnyValue: Boolean
             get() = !serverUrl.isNullOrBlank() || !deviceKey.isNullOrBlank()
@@ -68,6 +70,7 @@ object CloudSyncConfigFile {
         var key: String? = null
         var vin: String? = null
         var interval: Int? = null
+        var allowRemote: Boolean? = null
 
         for (rawLine in text.replace("\uFEFF", "").split('\n')) {
             val line = rawLine.trim()
@@ -83,9 +86,19 @@ object CloudSyncConfigFile {
                 "vin" -> vin = CloudSyncSettings.normalizeVin(value)
                 "flush_interval_sec", "flush_sec", "interval" ->
                     value.toIntOrNull()?.let { interval = CloudSyncSettings.clampFlushInterval(it) }
+                "allow_remote_commands", "remote_commands" -> when (value.lowercase(Locale.US)) {
+                    "true", "1", "yes", "on" -> allowRemote = true
+                    "false", "0", "no", "off" -> allowRemote = false
+                }
             }
         }
-        return Parsed(serverUrl = url, deviceKey = key, vin = vin, flushIntervalSec = interval)
+        return Parsed(
+            serverUrl = url,
+            deviceKey = key,
+            vin = vin,
+            flushIntervalSec = interval,
+            allowRemoteCommands = allowRemote,
+        )
     }
 
     fun template(comments: List<String>, existingUrl: String = "", existingVin: String = ""): String = buildString {
@@ -95,6 +108,7 @@ object CloudSyncConfigFile {
         append("device_key = \n")
         append("vin = ").append(existingVin).append('\n')
         append("flush_interval_sec = 30\n")
+        append("allow_remote_commands = true\n")
     }
 }
 
@@ -108,6 +122,7 @@ object CloudSyncStore {
     private const val KEY_DEVICE_KEY = "device_key"
     private const val KEY_VIN = "vin"
     private const val KEY_FLUSH_SEC = "flush_interval_sec"
+    const val KEY_ALLOW_REMOTE_COMMANDS = "allow_remote_commands"
 
     fun read(context: Context): CloudSyncSettings {
         if (!UserStorage.isReadable(context)) return CloudSyncSettings()
@@ -120,6 +135,7 @@ object CloudSyncStore {
             flushIntervalSec = CloudSyncSettings.clampFlushInterval(
                 prefs.getInt(KEY_FLUSH_SEC, CloudSyncSettings.DEFAULT_FLUSH_INTERVAL_SEC),
             ),
+            allowRemoteCommands = prefs.getBoolean(KEY_ALLOW_REMOTE_COMMANDS, true),
         )
     }
 
@@ -132,6 +148,7 @@ object CloudSyncStore {
             putString(KEY_DEVICE_KEY, settings.deviceKey.trim())
             putString(KEY_VIN, CloudSyncSettings.normalizeVin(settings.vin))
             putInt(KEY_FLUSH_SEC, CloudSyncSettings.clampFlushInterval(settings.flushIntervalSec))
+            putBoolean(KEY_ALLOW_REMOTE_COMMANDS, settings.allowRemoteCommands)
         }
     }
 

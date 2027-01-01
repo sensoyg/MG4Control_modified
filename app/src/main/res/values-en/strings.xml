@@ -2570,4 +2570,8 @@
     <string name="cloud_sync_status_disabled_fmt">Paused · %1$d queued</string>
     <string name="cloud_sync_status_active_fmt">Active · queued: %1$d · sent: %2$d · last: %3$s</string>
     <string name="cloud_sync_status_error_fmt">Error (%3$s) · queued: %1$d · sent: %2$d</string>
+    <string name="cloud_sync_allow_remote_commands">Allow remote commands</string>
+    <string name="cloud_sync_allow_remote_commands_hint">Climate, heating, and charge settings via WebSocket. Charge start/stop only when parked or charging.</string>
+    <string name="cloud_sync_ws_connected">WS connected</string>
+    <string name="cloud_sync_ws_live">1 Hz live</string>
 </resources>

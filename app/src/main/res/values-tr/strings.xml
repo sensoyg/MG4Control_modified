@@ -2570,4 +2570,8 @@
     <string name="cloud_sync_status_disabled_fmt">Kapalı · %1$d nokta kuyrukta</string>
     <string name="cloud_sync_status_active_fmt">Aktif · kuyruk: %1$d · gönderilen: %2$d · son: %3$s</string>
     <string name="cloud_sync_status_error_fmt">Hata (%3$s) · kuyruk: %1$d · gönderilen: %2$d</string>
+    <string name="cloud_sync_allow_remote_commands">Uzaktan Komutlara İzin Ver</string>
+    <string name="cloud_sync_allow_remote_commands_hint">Klima, ısıtma ve şarj ayarları WebSocket üzerinden uygulanır. Şarj başlat/durdur yalnızca park veya şarj hâlindeyken kabul edilir.</string>
+    <string name="cloud_sync_ws_connected">WS bağlı</string>
+    <string name="cloud_sync_ws_live">1 Hz canlı</string>
 </resources>

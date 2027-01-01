@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.mg4.control.R
@@ -34,6 +35,7 @@ object CloudSyncDialog {
         lateinit var dialog: AlertDialog
         val current = CloudSyncStore.read(ctx)
         var flushSec = current.flushIntervalSec
+        var allowRemote = current.allowRemoteCommands
 
         val view = LayoutInflater.from(ctx).inflate(R.layout.dialog_rule_value, null)
         view.findViewById<TextView>(R.id.rule_value_title).text = ctx.getString(R.string.cloud_sync_title)
@@ -119,6 +121,36 @@ object CloudSyncDialog {
         }
         box.addView(seg)
 
+        val remoteRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(ctx, 14f), 0, dp(ctx, 2f))
+        }
+        remoteRow.addView(
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(ctx).apply {
+                    text = ctx.getString(R.string.cloud_sync_allow_remote_commands)
+                    textSize = 18f
+                    setTextColor(ctx.getColor(R.color.text_primary))
+                })
+                addView(TextView(ctx).apply {
+                    text = ctx.getString(R.string.cloud_sync_allow_remote_commands_hint)
+                    textSize = 15f
+                    setTextColor(ctx.getColor(R.color.text_secondary))
+                    setPadding(0, dp(ctx, 2f), dp(ctx, 12f), 0)
+                })
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        remoteRow.addView(
+            Switch(ctx).apply {
+                isChecked = allowRemote
+                setOnCheckedChangeListener { _, checked -> allowRemote = checked }
+            },
+        )
+        box.addView(remoteRow)
+
         val resultText = note("")
         resultText.visibility = View.GONE
 
@@ -128,6 +160,7 @@ object CloudSyncDialog {
             deviceKey = keyInput.text.toString().trim().ifEmpty { current.deviceKey },
             vin = CloudSyncSettings.normalizeVin(vinInput.text.toString()),
             flushIntervalSec = CloudSyncSettings.clampFlushInterval(flushSec),
+            allowRemoteCommands = allowRemote,
         )
 
         val actions = LinearLayout(ctx).apply {
@@ -209,6 +242,7 @@ object CloudSyncDialog {
             deviceKey = parsed.deviceKey ?: cur.deviceKey,
             vin = parsed.vin ?: cur.vin,
             flushIntervalSec = parsed.flushIntervalSec ?: cur.flushIntervalSec,
+            allowRemoteCommands = parsed.allowRemoteCommands ?: cur.allowRemoteCommands,
         )
         CloudSyncStore.save(ctx, merged)
         CloudSyncManager.refresh(ctx)
@@ -236,12 +270,18 @@ object CloudSyncDialog {
         if (!cfg.isConfigured) return ctx.getString(R.string.cloud_sync_status_unconfigured)
         val pending = CloudSyncManager.pendingCount(ctx)
         val lastOk = st.lastSuccessAtMs?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) } ?: "—"
-        return if (!cfg.enabled) {
+        val base = if (!cfg.enabled) {
             ctx.getString(R.string.cloud_sync_status_disabled_fmt, pending)
         } else if (st.lastError != null) {
             ctx.getString(R.string.cloud_sync_status_error_fmt, pending, st.sentPoints, st.lastError)
         } else {
             ctx.getString(R.string.cloud_sync_status_active_fmt, pending, st.sentPoints, lastOk)
+        }
+        return if (cfg.enabled && st.wsConnected) {
+            val wsText = ctx.getString(if (st.streaming) R.string.cloud_sync_ws_live else R.string.cloud_sync_ws_connected)
+            "$base · $wsText"
+        } else {
+            base
         }
     }
 

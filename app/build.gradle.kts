@@ -11,11 +11,11 @@ android {
         applicationId = "com.mg4.control"
         minSdk = 28
         targetSdk = 34
-        versionCode = 28
+        versionCode = 29
         // Suffixe injecte par la CI beta : -Pmg4.versionSuffix=-beta42 produit "2.6.6-beta42".
         // L'APK installe annonce alors EXACTEMENT ce que dit le tag de la release, sans quoi
         // l'OTA reproposerait la meme mise a jour indefiniment.
-        versionName = "2.7.2.5" + (project.findProperty("mg4.versionSuffix") as String? ?: "")
+        versionName = "2.7.3.0" + (project.findProperty("mg4.versionSuffix") as String? ?: "")
     }
 
     // Signature avec la clé plateforme de la ROM (requise par sharedUserId=android.uid.system).
@@ -149,6 +149,10 @@ dependencies {
     // QR code (génération dans le dialog Infos) — flavor online uniquement.
     // Le flavor offline n'embarque PAS ZXing (réduction de surface, pas de dépendance superflue).
     "onlineImplementation"("com.google.zxing:core:3.5.3")
+
+    // WebSocket temps réel (flux 1 Hz + commandes distantes) — flavor online uniquement.
+    // Le flavor offline n'embarque PAS OkHttp (aucun accès réseau).
+    "onlineImplementation"("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

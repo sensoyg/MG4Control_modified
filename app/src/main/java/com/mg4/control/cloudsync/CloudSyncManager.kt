@@ -21,15 +21,20 @@ import com.mg4.control.model.TyrePressure
 import com.mg4.control.stats.StatsStore
 import com.mg4.control.util.GarageMode
 import com.mg4.control.util.UserStorage
+import java.util.concurrent.Executors
 
 /**
- * Adaptive 1 Hz telemetry collector + gzipped batch uploader for self-hosted MG Takip server.
+ * Adaptive 1 Hz telemetry collector + gzipped batch uploader + viewer-driven WebSocket live stream
+ * and safe remote command executor for self-hosted MG Takip server.
  *
  * - Driving (`READY`) or charging: 1 Hz sampling into crash-safe SQLite WAL queue.
  * - Parked & not charging: GPS off, 1 sample every 60 s.
+ * - Viewer-driven WS live stream: dedicated `mg4-cloudlive` thread sends 1 Hz fresh VHAL frames
+ *   ONLY while the server reports an active viewer (`stream.enabled == true`).
+ * - Remote commands: dedicated `mg4-cloudcmd` single-thread executor with safety gates.
  * - Flush interval: configurable (default 30 s), plus immediate flush on trip/charge end.
  * - Offline safe: keeps queued rows on failure with exponential backoff up to 5 min.
- * - Never sends vehicle commands or logs the device key.
+ * - Never logs the device key or URL credentials.
  */
 object CloudSyncManager {
     const val TAG = "MG4_CLOUDSYNC"
@@ -53,6 +58,8 @@ object CloudSyncManager {
         val lastCode: Int? = null,
         val lastError: String? = null,
         val lastSampleAtMs: Long? = null,
+        val wsConnected: Boolean = false,
+        val streaming: Boolean = false,
     )
 
     @Volatile var status: Status = Status()
@@ -64,7 +71,17 @@ object CloudSyncManager {
     private val worker by lazy { Handler(HandlerThread("mg4-cloudsync").also { it.start() }.looper) }
     // Only the uploader touches backoff state. Slow HTTP must never block READY or sampling.
     private val uploader by lazy { Handler(HandlerThread("mg4-upload").also { it.start() }.looper) }
+    // Dedicated 1 Hz live-stream thread so WS reads/sends never block READY, sampling, or uploads.
+    private val liveHandler by lazy { Handler(HandlerThread("mg4-cloudlive").also { it.start() }.looper) }
+    // Dedicated single-thread executor for blocking VHAL remote commands (never OkHttp/main/worker).
+    private val cmdExecutor by lazy {
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "mg4-cloudcmd").apply { isDaemon = true }
+        }
+    }
+    private val wsClient = CloudSyncWsClient()
     @Volatile private var uploadGeneration = 0L
+    @Volatile private var wsGeneration = 0L
 
     @Volatile private var appContext: Context? = null
     @Volatile private var running = false
@@ -73,11 +90,19 @@ object CloudSyncManager {
     @Volatile private var queue: CloudSyncQueue? = null
     private var lastCharging: Boolean? = null
     private var lastReady: Boolean? = null
-    private var currentReadySessionId: String? = null
+    @Volatile private var currentReadySessionId: String? = null
     private var tickCount = 0
     private var lastSampleTsMs = 0L
     private var nextAllowedFlushElapsedMs = 0L
     private var currentBackoffMs = MIN_BACKOFF_MS
+
+    // WS live-stream state (mutated on liveHandler / worker under wsGeneration guard)
+    @Volatile private var activeWsConfig: Triple<String, String, String>? = null
+    @Volatile private var lastHelloAllowRemote: Boolean? = null
+    @Volatile private var wsConnected = false
+    @Volatile private var streamEnabled = false
+    @Volatile private var streamHz = 1
+    @Volatile private var lastLiveTsMs = 0L
 
     // Cached slow-changing vehicle metrics refreshed every 5 ticks
     private var cachedTyres: TyreProbe.Pneus? = null
@@ -163,6 +188,197 @@ object CloudSyncManager {
     }
 
 
+    private val liveFrameTask = object : Runnable {
+        override fun run() {
+            if (!running || !wsConnected || !streamEnabled) return
+            val ctx = appContext ?: return
+            if (GarageMode.isOn(ctx)) {
+                stop()
+                return
+            }
+            val cfg = CloudSyncStore.read(ctx)
+            if (!cfg.enabled || !cfg.isConfigured) {
+                stop()
+                return
+            }
+            val loc = lastLocation?.takeIf {
+                SystemClock.elapsedRealtime() - it.first <= MAX_LOC_AGE_MS
+            }?.second
+            val frame = CloudSyncLiveCollector.collectLiveFrame(
+                ctx = ctx,
+                location = loc,
+                ready = ReadyWatcher.ready,
+                readySessionId = currentReadySessionId,
+                lastTsMs = lastLiveTsMs,
+            )
+            lastLiveTsMs = frame.ts
+            val payload = CloudSyncProtocol.buildLiveFrameJson(cfg.vin.ifBlank { null }, frame)
+            wsClient.sendText(payload)
+            val delayMs = (1_000L / streamHz.coerceIn(1, 2)).coerceAtLeast(500L)
+            if (running && wsConnected && streamEnabled) {
+                liveHandler.postDelayed(this, delayMs)
+            }
+        }
+    }
+
+    private fun makeWsListener(expectedGen: Long): CloudSyncWsListener = object : CloudSyncWsListener {
+        @Volatile private var latestConnId = 0L
+
+        override fun onOpen(connectionId: Long) {
+            liveHandler.post {
+                if (!running || expectedGen != wsGeneration || connectionId < latestConnId) return@post
+                val ctx = appContext ?: return@post
+                if (GarageMode.isOn(ctx)) {
+                    stop()
+                    return@post
+                }
+                latestConnId = connectionId
+                val cfg = CloudSyncStore.read(ctx)
+                wsConnected = true
+                streamEnabled = false
+                liveHandler.removeCallbacks(liveFrameTask)
+                val hello = CloudSyncProtocol.buildHelloJson(
+                    vin = cfg.vin.ifBlank { null },
+                    version = CloudSyncProtocol.PROTOCOL_VERSION,
+                    allowRemoteCommands = cfg.allowRemoteCommands,
+                )
+                lastHelloAllowRemote = cfg.allowRemoteCommands
+                wsClient.sendText(hello)
+                updateStatus { it.copy(wsConnected = true, streaming = false) }
+                AppLogger.i(TAG, "ws connected (hello sent)")
+            }
+        }
+
+        override fun onTextMessage(connectionId: Long, text: String) {
+            if (!running || expectedGen != wsGeneration || connectionId < latestConnId) return
+            val msg = CloudSyncProtocol.parseIncoming(text) ?: return
+            when (msg) {
+                is IncomingWsMessage.Stream -> {
+                    liveHandler.post {
+                        if (!running || expectedGen != wsGeneration || connectionId < latestConnId) return@post
+                        val ctx = appContext ?: return@post
+                        if (GarageMode.isOn(ctx)) {
+                            stop()
+                            return@post
+                        }
+                        latestConnId = connectionId
+                        streamEnabled = msg.enabled
+                        streamHz = msg.hz.coerceIn(1, 2)
+                        liveHandler.removeCallbacks(liveFrameTask)
+                        val active = wsConnected && streamEnabled
+                        updateStatus { it.copy(wsConnected = wsConnected, streaming = active) }
+                        if (active) {
+                            AppLogger.i(TAG, "ws live stream enabled (${streamHz} Hz)")
+                            liveHandler.post(liveFrameTask)
+                        } else {
+                            AppLogger.i(TAG, "ws live stream paused")
+                        }
+                    }
+                }
+                is IncomingWsMessage.Ping -> {
+                    if (running && expectedGen == wsGeneration && connectionId >= latestConnId) {
+                        wsClient.sendText(CloudSyncProtocol.buildPongJson(msg.ts))
+                    }
+                }
+                is IncomingWsMessage.Pong -> Unit
+                is IncomingWsMessage.Command -> {
+                    cmdExecutor.execute {
+                        if (!running || expectedGen != wsGeneration || connectionId < latestConnId) return@execute
+                        val ctx = appContext ?: return@execute
+                        val cfg = CloudSyncStore.read(ctx)
+                        if (GarageMode.isOn(ctx)) {
+                            val rejected = CommandResult(
+                                requestId = msg.requestId,
+                                vin = msg.vin ?: cfg.vin.ifBlank { null },
+                                status = CommandResult.STATUS_REJECTED,
+                                verified = false,
+                                reason = CloudSyncProtocol.REASON_REMOTE_COMMANDS_DISABLED,
+                                message = "Garaj modu açık; uzaktan komut reddedildi.",
+                                liveState = null,
+                            )
+                            if (running && expectedGen == wsGeneration && connectionId >= latestConnId) {
+                                wsClient.sendText(CloudSyncProtocol.buildCommandResultJson(rejected))
+                            }
+                            return@execute
+                        }
+                        val result = CloudSyncLiveCollector.executeRemoteCommand(
+                            ctx = ctx,
+                            cmd = msg,
+                            vinFallback = cfg.vin.ifBlank { null },
+                            collectFrame = {
+                                val loc = lastLocation?.takeIf {
+                                    SystemClock.elapsedRealtime() - it.first <= MAX_LOC_AGE_MS
+                                }?.second
+                                val frame = CloudSyncLiveCollector.collectLiveFrame(
+                                    ctx = ctx,
+                                    location = loc,
+                                    ready = ReadyWatcher.ready,
+                                    readySessionId = currentReadySessionId,
+                                    lastTsMs = lastLiveTsMs,
+                                )
+                                lastLiveTsMs = frame.ts
+                                frame
+                            },
+                        )
+                        if (running && expectedGen == wsGeneration && connectionId >= latestConnId) {
+                            wsClient.sendText(CloudSyncProtocol.buildCommandResultJson(result))
+                        }
+                    }
+                }
+                is IncomingWsMessage.Unknown -> Unit
+            }
+        }
+
+        override fun onClosed(connectionId: Long, code: Int, reason: String) {
+            liveHandler.post {
+                if (expectedGen != wsGeneration || connectionId < latestConnId) return@post
+                latestConnId = connectionId
+                wsConnected = false
+                streamEnabled = false
+                lastHelloAllowRemote = null
+                liveHandler.removeCallbacks(liveFrameTask)
+                updateStatus { it.copy(wsConnected = false, streaming = false) }
+                AppLogger.i(TAG, "ws closed (code=$code)")
+            }
+        }
+
+        override fun onFailure(connectionId: Long, httpCode: Int?, error: String) {
+            liveHandler.post {
+                if (expectedGen != wsGeneration || connectionId < latestConnId) return@post
+                latestConnId = connectionId
+                wsConnected = false
+                streamEnabled = false
+                lastHelloAllowRemote = null
+                liveHandler.removeCallbacks(liveFrameTask)
+                updateStatus { it.copy(wsConnected = false, streaming = false) }
+                AppLogger.w(TAG, "ws failure: $error")
+            }
+        }
+    }
+
+    private fun connectWs(cfg: CloudSyncSettings) {
+        if (BuildConfig.OFFLINE) return
+        val wsUrl = CloudSyncProtocol.buildWsUrl(cfg.serverUrl, cfg.vin.ifBlank { null }) ?: return
+        val expectedGen = ++wsGeneration
+        wsConnected = false
+        streamEnabled = false
+        lastHelloAllowRemote = null
+        liveHandler.removeCallbacks(liveFrameTask)
+        activeWsConfig = Triple(cfg.serverUrl, cfg.deviceKey, cfg.vin)
+        updateStatus { it.copy(wsConnected = false, streaming = false) }
+        wsClient.connect(wsUrl, cfg.deviceKey, makeWsListener(expectedGen))
+    }
+
+    private fun disconnectWs() {
+        wsGeneration++
+        activeWsConfig = null
+        lastHelloAllowRemote = null
+        wsConnected = false
+        streamEnabled = false
+        liveHandler.removeCallbacksAndMessages(null)
+        wsClient.disconnect()
+    }
+
     fun startIfEnabled(context: Context) {
         if (BuildConfig.OFFLINE) return
         val app = context.applicationContext
@@ -178,6 +394,23 @@ object CloudSyncManager {
             }
             if (running) {
                 scheduleUploads(cfg.flushIntervalSec.toInt())
+                val nextWsConfig = Triple(cfg.serverUrl, cfg.deviceKey, cfg.vin)
+                if (activeWsConfig != nextWsConfig) {
+                    connectWs(cfg)
+                } else if (wsConnected && lastHelloAllowRemote != cfg.allowRemoteCommands) {
+                    val expectedGen = wsGeneration
+                    lastHelloAllowRemote = cfg.allowRemoteCommands
+                    val hello = CloudSyncProtocol.buildHelloJson(
+                        vin = cfg.vin.ifBlank { null },
+                        version = CloudSyncProtocol.PROTOCOL_VERSION,
+                        allowRemoteCommands = cfg.allowRemoteCommands,
+                    )
+                    liveHandler.post {
+                        if (running && expectedGen == wsGeneration && wsConnected) {
+                            wsClient.sendText(hello)
+                        }
+                    }
+                }
                 updateStatus { it.copy(pendingCount = queue?.count() ?: 0, lastError = null) }
                 return@post
             }
@@ -189,11 +422,18 @@ object CloudSyncManager {
             ReadyWatcher.add(readyListener)
             updateGps(ReadyWatcher.ready == true)
             updateStatus {
-                it.copy(running = true, pendingCount = queue?.count() ?: 0, lastError = null)
+                it.copy(
+                    running = true,
+                    pendingCount = queue?.count() ?: 0,
+                    lastError = null,
+                    wsConnected = false,
+                    streaming = false,
+                )
             }
             worker.removeCallbacks(sampleTask)
             worker.post(sampleTask)
             scheduleUploads(cfg.flushIntervalSec.toInt())
+            connectWs(cfg)
             AppLogger.i(TAG, "cloud sync started (interval=${cfg.flushIntervalSec}s)")
         }
     }
@@ -216,7 +456,8 @@ object CloudSyncManager {
         worker.post {
             if (!running) {
                 currentReadySessionId = null
-                updateStatus { it.copy(running = false) }
+                disconnectWs()
+                updateStatus { it.copy(running = false, wsConnected = false, streaming = false) }
                 return@post
             }
             running = false
@@ -224,9 +465,17 @@ object CloudSyncManager {
             worker.removeCallbacks(sampleTask)
             uploadGeneration++
             uploader.removeCallbacksAndMessages(null)
+            disconnectWs()
             ReadyWatcher.remove(readyListener)
             updateGps(false)
-            updateStatus { it.copy(running = false, pendingCount = queue?.count() ?: it.pendingCount) }
+            updateStatus {
+                it.copy(
+                    running = false,
+                    wsConnected = false,
+                    streaming = false,
+                    pendingCount = queue?.count() ?: it.pendingCount,
+                )
+            }
             AppLogger.i(TAG, "cloud sync stopped")
         }
     }
@@ -351,7 +600,7 @@ object CloudSyncManager {
         cachedRegenLevel = runCatching { MG4Hardware.getRegenLevel()?.name }.getOrNull()
         cachedHvacSetpointC = runCatching {
             if (MG4Hardware.hasClimateControl()) {
-                MG4Hardware.getClimateState()?.takeIf { it.powerOn == true }?.tempC?.toFloat()
+                MG4Hardware.getClimateState()?.tempC?.toFloat()
             } else {
                 null
             }
