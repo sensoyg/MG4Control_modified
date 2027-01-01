@@ -62,12 +62,15 @@ object CloudSyncManager {
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val worker by lazy { Handler(HandlerThread("mg4-cloudsync").also { it.start() }.looper) }
+    // Only the uploader touches backoff state. Slow HTTP must never block READY or sampling.
+    private val uploader by lazy { Handler(HandlerThread("mg4-upload").also { it.start() }.looper) }
+    @Volatile private var uploadGeneration = 0L
 
     @Volatile private var appContext: Context? = null
     @Volatile private var running = false
     @Volatile private var lastLocation: Pair<Long, Location>? = null
     private var gpsActive = false
-    private var queue: CloudSyncQueue? = null
+    @Volatile private var queue: CloudSyncQueue? = null
     private var lastCharging: Boolean? = null
     private var lastReady: Boolean? = null
     private var currentReadySessionId: String? = null
@@ -97,7 +100,7 @@ object CloudSyncManager {
                 sampleOnce(forceSlowRefresh = true, overrideReady = true)
                 currentReadySessionId = null
                 sampleOnce(forceSlowRefresh = false, overrideReady = false)
-                drainQueue(force = true)
+                flushNow()
             } else if (!ready) {
                 currentReadySessionId = null
             }
@@ -139,20 +142,26 @@ object CloudSyncManager {
         }
     }
 
-    private val flushTask = object : Runnable {
-        override fun run() {
-            if (!running) return
-            val ctx = appContext ?: return
-            val cfg = CloudSyncStore.read(ctx)
-            if (!cfg.enabled || !cfg.isConfigured) {
-                stop()
-                return
-            }
-            runCatching { drainQueue(force = false) }
-                .onFailure { AppLogger.w(TAG, "flush error: ${it.javaClass.simpleName}") }
-            worker.postDelayed(this, cfg.flushIntervalSec * 1_000L)
+    private fun scheduleUploads(intervalSec: Int) {
+        val generation = ++uploadGeneration
+        uploader.removeCallbacksAndMessages(null)
+        uploader.post {
+            nextAllowedFlushElapsedMs = 0L
+            currentBackoffMs = MIN_BACKOFF_MS
         }
+        val task = object : Runnable {
+            override fun run() {
+                if (!running || generation != uploadGeneration) return
+                runCatching { drainQueue(force = false, generation = generation) }
+                    .onFailure { AppLogger.w(TAG, "flush error: ${it.javaClass.simpleName}") }
+                if (running && generation == uploadGeneration) {
+                    uploader.postDelayed(this, intervalSec * 1_000L)
+                }
+            }
+        }
+        uploader.postDelayed(task, intervalSec * 1_000L)
     }
+
 
     fun startIfEnabled(context: Context) {
         if (BuildConfig.OFFLINE) return
@@ -168,10 +177,7 @@ object CloudSyncManager {
                 queue = CloudSyncQueue(app)
             }
             if (running) {
-                nextAllowedFlushElapsedMs = 0L
-                currentBackoffMs = MIN_BACKOFF_MS
-                worker.removeCallbacks(flushTask)
-                worker.postDelayed(flushTask, cfg.flushIntervalSec * 1_000L)
+                scheduleUploads(cfg.flushIntervalSec.toInt())
                 updateStatus { it.copy(pendingCount = queue?.count() ?: 0, lastError = null) }
                 return@post
             }
@@ -180,17 +186,14 @@ object CloudSyncManager {
             currentReadySessionId = if (ReadyWatcher.ready == true) "rdy_${System.currentTimeMillis()}" else null
             lastCharging = null
             tickCount = 0
-            nextAllowedFlushElapsedMs = 0L
-            currentBackoffMs = MIN_BACKOFF_MS
             ReadyWatcher.add(readyListener)
             updateGps(ReadyWatcher.ready == true)
             updateStatus {
                 it.copy(running = true, pendingCount = queue?.count() ?: 0, lastError = null)
             }
             worker.removeCallbacks(sampleTask)
-            worker.removeCallbacks(flushTask)
             worker.post(sampleTask)
-            worker.postDelayed(flushTask, cfg.flushIntervalSec * 1_000L)
+            scheduleUploads(cfg.flushIntervalSec.toInt())
             AppLogger.i(TAG, "cloud sync started (interval=${cfg.flushIntervalSec}s)")
         }
     }
@@ -219,7 +222,8 @@ object CloudSyncManager {
             running = false
             currentReadySessionId = null
             worker.removeCallbacks(sampleTask)
-            worker.removeCallbacks(flushTask)
+            uploadGeneration++
+            uploader.removeCallbacksAndMessages(null)
             ReadyWatcher.remove(readyListener)
             updateGps(false)
             updateStatus { it.copy(running = false, pendingCount = queue?.count() ?: it.pendingCount) }
@@ -228,9 +232,11 @@ object CloudSyncManager {
     }
 
     fun flushNow() {
-        worker.post {
-            if (appContext != null) {
-                runCatching { drainQueue(force = true) }
+        val generation = uploadGeneration
+        uploader.post {
+            if (running && generation == uploadGeneration) {
+                runCatching { drainQueue(force = true, generation = generation) }
+                    .onFailure { AppLogger.w(TAG, "flush error: ${it.javaClass.simpleName}") }
             }
         }
     }
@@ -334,7 +340,7 @@ object CloudSyncManager {
         }
 
         if (prevCharging == true && charging == false) {
-            drainQueue(force = true)
+            flushNow()
         }
         return charging
     }
@@ -353,16 +359,17 @@ object CloudSyncManager {
         cachedSohPct = runCatching { StatsStore(ctx).settings().stateOfHealthPercent }.getOrNull()
     }
 
-    private fun drainQueue(force: Boolean) {
+    private fun drainQueue(force: Boolean, generation: Long) {
         val ctx = appContext ?: return
+        if (!running || generation != uploadGeneration || GarageMode.isOn(ctx)) return
         val cfg = CloudSyncStore.read(ctx)
-        if (!cfg.isConfigured) return
+        if (!cfg.enabled || !cfg.isConfigured) return
         val q = queue ?: return
         val nowElapsed = SystemClock.elapsedRealtime()
         if (!force && nowElapsed < nextAllowedFlushElapsedMs) return
 
         var batches = 0
-        while (batches < MAX_BATCHES_PER_FLUSH) {
+        while (running && generation == uploadGeneration && batches < MAX_BATCHES_PER_FLUSH) {
             val rows = q.peekBatch(CloudSyncQueue.DEFAULT_BATCH_LIMIT)
             if (rows.isEmpty()) {
                 updateStatus { it.copy(pendingCount = 0) }
@@ -474,7 +481,8 @@ object CloudSyncManager {
         }.apply { name = "$TAG-history" }.start()
     }
 
-    private inline fun updateStatus(transform: (Status) -> Status) {
+    @Synchronized
+    private fun updateStatus(transform: (Status) -> Status) {
         status = transform(status)
         mainHandler.post { onChange?.invoke() }
     }
