@@ -169,6 +169,20 @@ class CloudSyncPayloadTest {
                 speedKmh = null,
             ),
         )
+        assertTrue(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(null, 220, 220, 220),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = 0f,
+            ),
+        )
+        assertTrue(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(0, 220, 220, 220),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = 0f,
+            ),
+        )
         // Moving car with 220 kPa / 30°C in summer must NOT be treated as placeholder
         assertFalse(
             CloudSyncPayload.isVhalBootPlaceholderTyres(

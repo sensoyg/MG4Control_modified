@@ -111,7 +111,8 @@ object CloudSyncPayload {
     fun isVhalBootPlaceholderTyres(kpa: List<Int?>, tempsC: List<Int?>, speedKmh: Float?): Boolean {
         if (kpa.size != 4 || tempsC.size != 4) return false
         if (speedKmh != null && speedKmh >= PLACEHOLDER_MAX_SPEED_KMH) return false
-        return kpa.all { it == VHAL_PLACEHOLDER_KPA } && tempsC.all { it == VHAL_PLACEHOLDER_TEMP_C }
+        return tempsC.all { it == VHAL_PLACEHOLDER_TEMP_C } &&
+            kpa.all { it == null || it !in 50..600 || it == VHAL_PLACEHOLDER_KPA }
     }
 
     fun isTryCurrency(currency: String?): Boolean {
