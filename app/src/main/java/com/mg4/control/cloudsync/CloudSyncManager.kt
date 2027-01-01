@@ -276,12 +276,24 @@ object CloudSyncManager {
             SystemClock.elapsedRealtime() - it.first <= MAX_LOC_AGE_MS
         }?.second
 
+        val speedKmh = MG4Hardware.getVehicleSpeedKmh()?.takeIf { it in 0f..300f }
+        val wheelOrder = listOf(
+            TyreProbe.Roue.AVANT_GAUCHE,
+            TyreProbe.Roue.AVANT_DROITE,
+            TyreProbe.Roue.ARRIERE_GAUCHE,
+            TyreProbe.Roue.ARRIERE_DROITE,
+        )
         val tyres = cachedTyres?.roues
+        val placeholderTyres = CloudSyncPayload.isVhalBootPlaceholderTyres(
+            kpa = wheelOrder.map { tyres?.get(it)?.pression },
+            tempsC = wheelOrder.map { tyres?.get(it)?.temperature },
+            speedKmh = speedKmh,
+        )
         fun bar(roue: TyreProbe.Roue): Float? =
-            TyrePressure.valide(tyres?.get(roue)?.pression)?.let { it / 100f }
+            if (placeholderTyres) null else CloudSyncPayload.validTyreBar(tyres?.get(roue)?.pression)
 
         fun tyreTemp(roue: TyreProbe.Roue): Float? =
-            tyres?.get(roue)?.temperature?.toFloat()
+            if (placeholderTyres) null else CloudSyncPayload.validTyreTempC(tyres?.get(roue)?.temperature)
 
         val point = TelemetryPoint(
             ts = nowMs,
@@ -289,7 +301,7 @@ object CloudSyncManager {
             lon = loc?.longitude,
             heading = loc?.takeIf { it.hasBearing() }?.bearing,
             altitudeM = loc?.takeIf { it.hasAltitude() }?.altitude,
-            speedKmh = MG4Hardware.getVehicleSpeedKmh()?.takeIf { it in 0f..300f },
+            speedKmh = speedKmh,
             powerKw = EnergyReader.dischargeKw(),
             soc = EnergyReader.soc(),
             rangeKm = EnergyReader.rangeKm(),

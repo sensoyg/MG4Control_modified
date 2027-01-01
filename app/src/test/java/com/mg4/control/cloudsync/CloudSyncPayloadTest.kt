@@ -152,4 +152,52 @@ class CloudSyncPayloadTest {
         assertEquals(0, boundaryJson.getInt("ready"))
         assertFalse(boundaryJson.has("readySessionId"))
     }
+
+    @Test
+    fun vhalBootPlaceholderTyresDetectedOnlyWhenAllFourMatchStationary() {
+        assertTrue(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(220, 220, 220, 220),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = 0f,
+            ),
+        )
+        assertTrue(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(220, 220, 220, 220),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = null,
+            ),
+        )
+        // Moving car with 220 kPa / 30°C in summer must NOT be treated as placeholder
+        assertFalse(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(220, 220, 220, 220),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = 40f,
+            ),
+        )
+        // Genuine parked reading
+        assertFalse(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(256, 256, 256, 256),
+                tempsC = listOf(18, 16, 18, 18),
+                speedKmh = 0f,
+            ),
+        )
+        // Real hot parked tyres with non-default pressure
+        assertFalse(
+            CloudSyncPayload.isVhalBootPlaceholderTyres(
+                kpa = listOf(250, 250, 250, 250),
+                tempsC = listOf(30, 30, 30, 30),
+                speedKmh = 0f,
+            ),
+        )
+        assertEquals(2.56f, CloudSyncPayload.validTyreBar(256)!!, 1e-4f)
+        assertNull(CloudSyncPayload.validTyreBar(0))
+        assertNull(CloudSyncPayload.validTyreBar(650))
+        assertEquals(18f, CloudSyncPayload.validTyreTempC(18)!!, 1e-4f)
+        assertNull(CloudSyncPayload.validTyreTempC(-50))
+        assertNull(CloudSyncPayload.validTyreTempC(150))
+    }
 }

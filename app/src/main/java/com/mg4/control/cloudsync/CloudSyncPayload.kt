@@ -96,6 +96,24 @@ data class TelemetryPoint(
 
 object CloudSyncPayload {
 
+    private const val VHAL_PLACEHOLDER_KPA = 220
+    private const val VHAL_PLACEHOLDER_TEMP_C = 30
+    private const val PLACEHOLDER_MAX_SPEED_KMH = 2.0f
+
+    fun validTyreBar(kpa: Int?): Float? = kpa?.takeIf { it in 50..600 }?.let { it / 100f }
+
+    fun validTyreTempC(tempC: Int?): Float? = tempC?.takeIf { it in -40..120 }?.toFloat()
+
+    /**
+     * MG4 AAOS VHAL returns exact (220 kPa, 30 °C) on all 4 wheels simultaneously when waking
+     * in parked / non-READY sleep before TPMS CAN frames arrive.
+     */
+    fun isVhalBootPlaceholderTyres(kpa: List<Int?>, tempsC: List<Int?>, speedKmh: Float?): Boolean {
+        if (kpa.size != 4 || tempsC.size != 4) return false
+        if (speedKmh != null && speedKmh >= PLACEHOLDER_MAX_SPEED_KMH) return false
+        return kpa.all { it == VHAL_PLACEHOLDER_KPA } && tempsC.all { it == VHAL_PLACEHOLDER_TEMP_C }
+    }
+
     fun isTryCurrency(currency: String?): Boolean {
         val c = currency?.trim()?.uppercase() ?: return false
         return c == "TRY" || c == "TL" || c == "₺"
