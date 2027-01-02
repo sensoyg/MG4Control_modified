@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 32ea278e30ae39088cbcde7790c48900e018afb9
+          ref: 8c2bf69f6864e11ec4920c4074a44a0e80bcd48f
 
       - uses: actions/setup-java@v4
         with:
@@ -108,7 +108,7 @@ jobs:
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          target_commitish: 32ea278e30ae39088cbcde7790c48900e018afb9
+          target_commitish: 8c2bf69f6864e11ec4920c4074a44a0e80bcd48f
           tag_name: v2.7.3.3
           name: MG4Control v2.7.3.3
           prerelease: false
