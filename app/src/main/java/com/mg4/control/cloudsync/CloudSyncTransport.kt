@@ -22,6 +22,7 @@ object CloudSyncTransport {
     const val PATH_PING = "/api/ingest/mg4control/ping"
     const val PATH_BATCH = "/api/ingest/mg4control/batch"
     const val PATH_HISTORY = "/api/ingest/mg4control/history"
+    const val PATH_PRICING_SYNC = "/api/ingest/mg4control/pricing-sync"
 
     fun ping(serverUrl: String, deviceKey: String, timeoutMs: Int = 10_000): TransportResult {
         val base = CloudSyncSettings.normalizeUrl(serverUrl)
@@ -53,6 +54,7 @@ object CloudSyncTransport {
         deviceKey: String,
         jsonBody: String,
         timeoutMs: Int = 15_000,
+        maxResponseChars: Int = 2048,
     ): TransportResult {
         val base = CloudSyncSettings.normalizeUrl(serverUrl)
         if (base.isEmpty() || deviceKey.isBlank()) {
@@ -73,7 +75,7 @@ object CloudSyncTransport {
                 conn.setFixedLengthStreamingMode(gz.size)
                 conn.outputStream.use { out -> out.write(gz) }
                 val code = conn.responseCode
-                val body = readBody(conn, code)
+                val body = readBody(conn, code, maxResponseChars)
                 TransportResult(code, body, if (code in 200..299) null else extractError(body, code))
             } finally {
                 conn.disconnect()
@@ -83,9 +85,9 @@ object CloudSyncTransport {
         }
     }
 
-    private fun readBody(conn: HttpURLConnection, code: Int): String = runCatching {
+    private fun readBody(conn: HttpURLConnection, code: Int, maxChars: Int = 2048): String = runCatching {
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(2048) }.orEmpty()
+        stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(maxChars) }.orEmpty()
     }.getOrDefault("")
 
     private fun extractError(body: String, code: Int): String {

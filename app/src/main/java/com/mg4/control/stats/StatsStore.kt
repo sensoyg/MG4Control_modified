@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
+import com.mg4.control.cloudsync.RemoteChargeOverride
 import com.mg4.control.debug.AppLogger
 import com.mg4.control.model.ChargeSession
 import com.mg4.control.model.ChargeType
@@ -14,7 +15,9 @@ import com.mg4.control.model.SocEnergyTable
 import com.mg4.control.model.StatsHistory
 import com.mg4.control.model.StatsSettings
 import com.mg4.control.model.Trip
+import org.json.JSONObject
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Historique des trajets et des charges.
@@ -38,6 +41,8 @@ class StatsStore(private val context: Context) {
         private const val KEY_RETENTION = "retention"
         private const val KEY_PRICE_AC = "price_ac"
         private const val KEY_PRICE_DC = "price_dc"
+        private const val KEY_PRICE_UPDATED_AT = "price_updated_at_ms"
+        private const val KEY_TARIFF_OVERRIDE_TS = "tariff_override_ts_json"
         private const val KEY_CURRENCY = "currency"
         private const val KEY_CAPACITY = "capacity_kwh"
         private const val KEY_LAST_MS = "last_reading_ms"
@@ -52,6 +57,8 @@ class StatsStore(private val context: Context) {
         private const val KEY_SOC_TABLE_AC = "soc_energy_table_ac"
         private const val KEY_SOC_TABLE_DC = "soc_energy_table_dc"
         private const val MAX_ENERGY_CHECKS = 40
+        private const val MAX_OVERRIDE_META = 200
+        private const val OVERRIDE_TOMBSTONE_MS = 180L * 86_400_000L
         /** Bandes du graphique d'un trajet (2026-11-05) : un choix pour tous les trajets. */
         private const val KEY_CURVE_SPEED = "curve_show_speed"
         private const val KEY_CURVE_ALTITUDE = "curve_show_altitude"
@@ -111,19 +118,50 @@ class StatsStore(private val context: Context) {
         stateOfHealthPercent = StatsSettings.clampSoh(prefs.getFloat(KEY_SOH, StatsSettings.DEFAULT_SOH)),
     )
 
+    fun priceUpdatedAtMs(): Long = prefs.getLong(KEY_PRICE_UPDATED_AT, 0L)
+
     fun saveSettings(s: StatsSettings) {
         TripCostPrice.invalidate()
+        val prevAc = prefs.getFloat(KEY_PRICE_AC, 0.187f)
+        val prevDc = prefs.getFloat(KEY_PRICE_DC, 0.45f)
+        val priceChanged = abs(s.priceAc - prevAc) > 1e-5f || abs(s.priceDc - prevDc) > 1e-5f
         prefs.edit {
             putBoolean(KEY_ENABLED, s.enabled)
             putString(KEY_RETENTION, s.retention.name)
             putFloat(KEY_PRICE_AC, s.priceAc)
             putFloat(KEY_PRICE_DC, s.priceDc)
+            if (priceChanged) {
+                putLong(KEY_PRICE_UPDATED_AT, System.currentTimeMillis())
+            }
             putString(KEY_CURRENCY, s.currency)
             putFloat(KEY_CAPACITY, s.capacityKwh)
             putBoolean(KEY_SKIP_SHORT, s.skipShortTrips)
             putFloat(KEY_MIN_TRIP, s.minTripKm)
             putFloat(KEY_SOH, s.stateOfHealthPercent)
         }
+    }
+
+    fun applyRemoteTariffs(
+        acPrice: Float?,
+        dcPrice: Float?,
+        updatedAtMs: Long,
+        currencyIfDefault: String? = "₺",
+    ): Boolean = synchronized(LOCK) {
+        if (updatedAtMs <= 0L || updatedAtMs <= priceUpdatedAtMs()) return false
+        if (acPrice == null && dcPrice == null) return false
+        val s = settings()
+        val newAc = acPrice?.takeIf { it.isFinite() }?.let { StatsSettings.clampPrice(it) } ?: s.priceAc
+        val newDc = dcPrice?.takeIf { it.isFinite() }?.let { StatsSettings.clampPrice(it) } ?: s.priceDc
+        val newCurrency = if (currencyIfDefault != null && s.currency == "€") currencyIfDefault else s.currency
+        TripCostPrice.invalidate()
+        prefs.edit {
+            putFloat(KEY_PRICE_AC, newAc)
+            putFloat(KEY_PRICE_DC, newDc)
+            putString(KEY_CURRENCY, newCurrency)
+            putLong(KEY_PRICE_UPDATED_AT, updatedAtMs)
+        }
+        AppLogger.i(TAG, "remote tariffs applied (ac=$newAc, dc=$newDc, ts=$updatedAtMs)")
+        true
     }
 
     fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
@@ -229,6 +267,11 @@ class StatsStore(private val context: Context) {
     fun addCharge(session: ChargeSession) = synchronized(LOCK) {
         val h = read()
         write(h.copy(charges = h.charges + session))
+        if (session.tariffOverride != null) {
+            val meta = tariffOverrideMeta().toMutableMap()
+            meta[session.startMs] = System.currentTimeMillis()
+            saveTariffOverrideMeta(meta)
+        }
         AppLogger.i(TAG, "charge enregistrée : ${session.energyKwh ?: "?"} kWh · " +
             "${session.socStart ?: "?"} % → ${session.socEnd ?: "?"} %" +
             if (session.reconstructed) " · reconstituée" else "")
@@ -245,12 +288,94 @@ class StatsStore(private val context: Context) {
         AppLogger.i(TAG, "batterie de $capacityKwh kWh : ${charges.size} charge(s) recalculée(s)")
     }
 
+    fun tariffOverrideMeta(): Map<Long, Long> {
+        val raw = prefs.getString(KEY_TARIFF_OVERRIDE_TS, null) ?: return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = HashMap<Long, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val startMs = k.toLongOrNull() ?: continue
+            val ts = obj.optLong(k, 0L)
+            if (ts > 0L) out[startMs] = ts
+        }
+        return out
+    }
+
+    private fun saveTariffOverrideMeta(meta: Map<Long, Long>) {
+        val cutoff = System.currentTimeMillis() - OVERRIDE_TOMBSTONE_MS
+        val pruned = meta.entries
+            .filter { it.value >= cutoff }
+            .sortedByDescending { it.value }
+            .take(MAX_OVERRIDE_META)
+        val obj = JSONObject()
+        for ((k, v) in pruned) {
+            obj.put(k.toString(), v)
+        }
+        prefs.edit { putString(KEY_TARIFF_OVERRIDE_TS, obj.toString()) }
+    }
+
     /** Corrige le prix d'une session précise, ou rétablit le tarif par défaut avec `null`. */
-    fun overrideTariff(startMs: Long, price: Float?) = synchronized(LOCK) {
+    fun overrideTariff(
+        startMs: Long,
+        price: Float?,
+        updatedAtMs: Long = System.currentTimeMillis(),
+    ) = synchronized(LOCK) {
         val h = read()
         write(h.copy(charges = h.charges.map {
             if (it.startMs == startMs) it.copy(tariffOverride = price) else it
         }))
+        val meta = tariffOverrideMeta().toMutableMap()
+        meta[startMs] = updatedAtMs.coerceAtLeast(1L)
+        saveTariffOverrideMeta(meta)
+    }
+
+    fun applyRemoteChargeOverrides(overrides: List<RemoteChargeOverride>): Int = synchronized(LOCK) {
+        if (overrides.isEmpty()) return 0
+        val h = read()
+        if (h.charges.isEmpty()) return 0
+        val meta = tariffOverrideMeta().toMutableMap()
+        val charges = h.charges.toMutableList()
+        var changedCount = 0
+        var metaChanged = false
+
+        for (item in overrides) {
+            if (item.startTs <= 0L || item.updatedAt <= 0L) continue
+            var bestIdx = -1
+            var bestDiff = Long.MAX_VALUE
+            for (i in charges.indices) {
+                val c = charges[i]
+                val diff = minOf(abs(c.displayStartMs - item.startTs), abs(c.startMs - item.startTs))
+                if (diff <= 120_000L && diff < bestDiff) {
+                    bestDiff = diff
+                    bestIdx = i
+                }
+            }
+            if (bestIdx < 0) continue
+            val target = charges[bestIdx]
+            val localTs = meta[target.startMs] ?: 0L
+            if (item.updatedAt <= localTs) continue
+
+            val newPrice: Float? = if (item.costOverride && item.unitPriceTry != null && item.unitPriceTry.isFinite()) {
+                StatsSettings.clampPrice(item.unitPriceTry)
+            } else {
+                null
+            }
+            if (target.tariffOverride != newPrice) {
+                charges[bestIdx] = target.copy(tariffOverride = newPrice)
+                changedCount++
+            }
+            meta[target.startMs] = item.updatedAt
+            metaChanged = true
+        }
+
+        if (changedCount > 0) {
+            write(h.copy(charges = charges))
+        }
+        if (metaChanged) {
+            saveTariffOverrideMeta(meta)
+        }
+        changedCount
     }
 
     /**

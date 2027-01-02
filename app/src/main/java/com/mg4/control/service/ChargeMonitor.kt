@@ -301,6 +301,7 @@ object ChargeMonitor {
                     store.history().charges.lastOrNull { l.recouvre(it.startMs, it.endMs, horloge, maintenant) }
                         ?.let {
                             store.overrideTariff(it.startMs, prix)
+                            com.mg4.control.cloudsync.CloudSyncManager.syncPricing(ctx)
                             AppLogger.i(TAG, "session des Statistiques du ${it.startMs} corrigée")
                         }
                 }

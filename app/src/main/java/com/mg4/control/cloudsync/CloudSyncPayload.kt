@@ -134,7 +134,12 @@ object CloudSyncPayload {
         return root.toString()
     }
 
-    fun buildHistoryJson(vin: String?, history: StatsHistory, settings: StatsSettings): String {
+    fun buildHistoryJson(
+        vin: String?,
+        history: StatsHistory,
+        settings: StatsSettings,
+        overrideMeta: Map<Long, Long> = emptyMap(),
+    ): String {
         val root = JSONObject()
         vin?.trim()?.takeIf { it.isNotEmpty() }?.let { root.put("vin", it.uppercase()) }
         val sendTryCost = isTryCurrency(settings.currency)
@@ -176,10 +181,18 @@ object CloudSyncPayload {
             if (sendTryCost) {
                 val totalCost = c.cost(settings)
                 val unit = c.tariffOverride ?: settings.priceFor(c.type)
+                val hasExplicitOverride = c.tariffOverride != null && c.tariffOverride.isFinite()
                 if (totalCost != null && totalCost.isFinite() && totalCost > 0f) {
                     o.put("costTry", totalCost.toDouble())
                     o.put("unitPriceTry", unit.toDouble())
                     o.put("currency", "TRY")
+                } else if (hasExplicitOverride) {
+                    o.put("unitPriceTry", unit.toDouble())
+                    o.put("currency", "TRY")
+                }
+                val updatedAt = overrideMeta[c.startMs] ?: 0L
+                if (updatedAt > 0L) {
+                    o.put("costUpdatedAt", updatedAt)
                 }
             }
             chargesArr.put(o)

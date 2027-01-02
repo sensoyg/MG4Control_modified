@@ -2,6 +2,9 @@ package com.mg4.control.cloudsync
 
 import com.mg4.control.model.ChargeCurrent
 import com.mg4.control.model.ChargeLimit
+import com.mg4.control.model.ChargeSession
+import com.mg4.control.model.StatsSettings
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
@@ -178,6 +181,24 @@ data class FilteredTyres(
     val rrTempC: Float? = null,
 )
 
+data class RemoteTariffs(
+    val acPriceTry: Float? = null,
+    val dcPriceTry: Float? = null,
+    val updatedAt: Long = 0L,
+)
+
+data class RemoteChargeOverride(
+    val startTs: Long,
+    val unitPriceTry: Float? = null,
+    val costOverride: Boolean = false,
+    val updatedAt: Long = 0L,
+)
+
+data class PricingSyncPayload(
+    val tariffs: RemoteTariffs? = null,
+    val chargeOverrides: List<RemoteChargeOverride> = emptyList(),
+)
+
 sealed class IncomingWsMessage {
     data class Stream(val enabled: Boolean, val hz: Int) : IncomingWsMessage()
     data class Command(
@@ -185,6 +206,12 @@ sealed class IncomingWsMessage {
         val vin: String?,
         val command: String,
         val params: JSONObject,
+    ) : IncomingWsMessage()
+    data class PricingSync(
+        val vin: String?,
+        val tariffs: RemoteTariffs? = null,
+        val chargeOverride: RemoteChargeOverride? = null,
+        val chargeOverrides: List<RemoteChargeOverride> = emptyList(),
     ) : IncomingWsMessage()
     data class Ping(val ts: Long) : IncomingWsMessage()
     data class Pong(val ts: Long) : IncomingWsMessage()
@@ -219,7 +246,7 @@ sealed class SafetyDecision {
 object CloudSyncProtocol {
     const val HEADER_DEVICE_KEY = "X-Device-Key"
     const val WS_PATH = "/api/ingest/mg4control/ws"
-    const val PROTOCOL_VERSION = "2.7.3.0"
+    const val PROTOCOL_VERSION = "2.7.3.2"
 
     const val REASON_REMOTE_COMMANDS_DISABLED = "remote_commands_disabled"
     const val REASON_VEHICLE_MOVING = "vehicle_moving"
@@ -382,8 +409,131 @@ object CloudSyncProtocol {
                 val ts = if (obj.has("ts") && !obj.isNull("ts")) obj.optLong("ts", 0L) else 0L
                 IncomingWsMessage.Pong(ts = ts)
             }
+            "pricing_sync" -> {
+                val vin = if (obj.has("vin") && !obj.isNull("vin")) {
+                    CloudSyncSettings.normalizeVin(optNonNullString(obj, "vin")).takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+                val tariffs = obj.optJSONObject("tariffs")?.let { parseRemoteTariffs(it) }
+                val single = obj.optJSONObject("chargeOverride")?.let { parseRemoteChargeOverride(it) }
+                val list = parseRemoteChargeOverrideArray(obj.optJSONArray("chargeOverrides"))
+                IncomingWsMessage.PricingSync(
+                    vin = vin,
+                    tariffs = tariffs,
+                    chargeOverride = single,
+                    chargeOverrides = list,
+                )
+            }
             else -> IncomingWsMessage.Unknown(type)
         }
+    }
+
+    fun buildPricingSyncRequestJson(
+        vin: String?,
+        settings: StatsSettings,
+        priceUpdatedAtMs: Long,
+        charges: List<ChargeSession>,
+        overrideMeta: Map<Long, Long>,
+    ): String {
+        val root = JSONObject()
+        vin?.let { CloudSyncSettings.normalizeVin(it) }?.takeIf { it.isNotEmpty() }?.let {
+            root.put("vin", it)
+        }
+        val tariffsObj = JSONObject()
+        if (settings.priceAc.isFinite()) tariffsObj.put("acPriceTry", settings.priceAc.toDouble())
+        if (settings.priceDc.isFinite()) tariffsObj.put("dcPriceTry", settings.priceDc.toDouble())
+        tariffsObj.put("updatedAt", priceUpdatedAtMs.coerceAtLeast(0L))
+        root.put("tariffs", tariffsObj)
+
+        val chargesByStart = charges.associateBy { it.startMs }
+        val sortedMeta = overrideMeta.entries
+            .filter { it.value > 0L }
+            .sortedByDescending { it.value }
+            .take(200)
+        val arr = JSONArray()
+        for ((startMs, updatedAt) in sortedMeta) {
+            val session = chargesByStart[startMs] ?: continue
+            val item = JSONObject()
+            item.put("startTs", session.displayStartMs)
+            item.put("updatedAt", updatedAt)
+            val overridePrice = session.tariffOverride
+            if (overridePrice != null && overridePrice.isFinite()) {
+                item.put("unitPriceTry", overridePrice.toDouble())
+            } else {
+                item.put("clear", true)
+            }
+            arr.put(item)
+        }
+        root.put("chargeOverrides", arr)
+        return root.toString()
+    }
+
+    fun parsePricingSyncResponse(raw: String): PricingSyncPayload? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return null
+        val tariffs = obj.optJSONObject("tariffs")?.let { parseRemoteTariffs(it) }
+        val overrides = parseRemoteChargeOverrideArray(obj.optJSONArray("chargeOverrides"))
+        return PricingSyncPayload(tariffs = tariffs, chargeOverrides = overrides)
+    }
+
+    private fun parseRemoteTariffs(obj: JSONObject): RemoteTariffs {
+        val acRaw = when {
+            obj.has("acPriceTry") && !obj.isNull("acPriceTry") -> obj.opt("acPriceTry")
+            obj.has("acPrice") && !obj.isNull("acPrice") -> obj.opt("acPrice")
+            else -> null
+        }
+        val dcRaw = when {
+            obj.has("dcPriceTry") && !obj.isNull("dcPriceTry") -> obj.opt("dcPriceTry")
+            obj.has("dcPrice") && !obj.isNull("dcPrice") -> obj.opt("dcPrice")
+            else -> null
+        }
+        val ac = parseFiniteDouble(acRaw)?.takeIf { it in 0.0..500.0 }?.toFloat()
+        val dc = parseFiniteDouble(dcRaw)?.takeIf { it in 0.0..500.0 }?.toFloat()
+        val ts = parsePositiveTimestampMs(obj.opt("updatedAt")) ?: 0L
+        return RemoteTariffs(acPriceTry = ac, dcPriceTry = dc, updatedAt = ts)
+    }
+
+    private fun parseRemoteChargeOverrideArray(arr: JSONArray?): List<RemoteChargeOverride> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<RemoteChargeOverride>(arr.length().coerceAtMost(200))
+        for (i in 0 until arr.length().coerceAtMost(200)) {
+            val item = arr.optJSONObject(i) ?: continue
+            parseRemoteChargeOverride(item)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    private fun parseRemoteChargeOverride(obj: JSONObject): RemoteChargeOverride? {
+        val startTs = parsePositiveTimestampMs(obj.opt("startTs")) ?: return null
+        val updatedAt = parsePositiveTimestampMs(obj.opt("updatedAt")) ?: return null
+        val unitRaw = when {
+            obj.has("unitPriceTry") && !obj.isNull("unitPriceTry") -> obj.opt("unitPriceTry")
+            obj.has("unitPrice") && !obj.isNull("unitPrice") -> obj.opt("unitPrice")
+            else -> null
+        }
+        val unit = parseFiniteDouble(unitRaw)?.takeIf { it in 0.0..500.0 }?.toFloat()
+        val hasClear = obj.has("clear") && !obj.isNull("clear") && (parseFlexibleBoolean(obj.opt("clear")) == true)
+        val isOverride = if (hasClear) {
+            false
+        } else if (obj.has("costOverride") && !obj.isNull("costOverride")) {
+            parseFlexibleBoolean(obj.opt("costOverride")) ?: (unit != null)
+        } else {
+            unit != null
+        }
+        return RemoteChargeOverride(
+            startTs = startTs,
+            unitPriceTry = if (isOverride) unit else null,
+            costOverride = isOverride && unit != null,
+            updatedAt = updatedAt,
+        )
+    }
+
+    private fun parsePositiveTimestampMs(raw: Any?): Long? {
+        val d = parseFiniteDouble(raw) ?: return null
+        if (d <= 0.0) return null
+        return if (d < 1e12) (d * 1000.0).toLong() else d.toLong()
     }
 
     /**

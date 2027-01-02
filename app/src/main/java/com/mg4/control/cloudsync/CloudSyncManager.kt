@@ -246,6 +246,7 @@ object CloudSyncManager {
                 wsClient.sendText(hello)
                 updateStatus { it.copy(wsConnected = true, streaming = false) }
                 AppLogger.i(TAG, "ws connected (hello sent)")
+                syncPricing(ctx)
             }
         }
 
@@ -281,6 +282,12 @@ object CloudSyncManager {
                     }
                 }
                 is IncomingWsMessage.Pong -> Unit
+                is IncomingWsMessage.PricingSync -> {
+                    val ctx = appContext ?: return
+                    if (!GarageMode.isOn(ctx)) {
+                        applyPricingPush(ctx, msg)
+                    }
+                }
                 is IncomingWsMessage.Command -> {
                     cmdExecutor.execute {
                         if (!running || expectedGen != wsGeneration || connectionId < latestConnId) return@execute
@@ -434,6 +441,7 @@ object CloudSyncManager {
             worker.post(sampleTask)
             scheduleUploads(cfg.flushIntervalSec.toInt())
             connectWs(cfg)
+            syncPricing(app)
             AppLogger.i(TAG, "cloud sync started (interval=${cfg.flushIntervalSec}s)")
         }
     }
@@ -590,6 +598,7 @@ object CloudSyncManager {
 
         if (prevCharging == true && charging == false) {
             flushNow()
+            syncPricing(ctx)
         }
         return charging
     }
@@ -717,7 +726,12 @@ object CloudSyncManager {
             val store = StatsStore(app)
             val history = store.history()
             val settings = store.settings()
-            val payload = CloudSyncPayload.buildHistoryJson(cfg.vin.ifBlank { null }, history, settings)
+            val payload = CloudSyncPayload.buildHistoryJson(
+                cfg.vin.ifBlank { null },
+                history,
+                settings,
+                store.tariffOverrideMeta(),
+            )
             val res = CloudSyncTransport.postGzip(
                 serverUrl = cfg.serverUrl,
                 path = CloudSyncTransport.PATH_HISTORY,
@@ -728,6 +742,84 @@ object CloudSyncManager {
             AppLogger.i(TAG, "history upload: code=${res.code}, trips=${history.trips.size}, charges=${history.charges.size}")
             mainHandler.post { onResult(res, history.trips.size, history.charges.size) }
         }.apply { name = "$TAG-history" }.start()
+    }
+
+    fun syncPricing(context: Context) {
+        if (BuildConfig.OFFLINE) return
+        val app = context.applicationContext
+        if (!UserStorage.isReadable(app) || GarageMode.isOn(app)) return
+        val cfg = CloudSyncStore.read(app)
+        if (!cfg.enabled || !cfg.isConfigured) return
+        uploader.post {
+            runCatching { performPricingSync(app, cfg) }
+                .onFailure { AppLogger.w(TAG, "pricing sync error: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    private fun applyPricingPush(context: Context, msg: IncomingWsMessage.PricingSync) {
+        if (BuildConfig.OFFLINE) return
+        val app = context.applicationContext
+        if (!UserStorage.isReadable(app) || GarageMode.isOn(app)) return
+        uploader.post {
+            runCatching {
+                val store = StatsStore(app)
+                val overrides = buildList {
+                    msg.chargeOverride?.let { add(it) }
+                    addAll(msg.chargeOverrides)
+                }
+                var applied = false
+                msg.tariffs?.let { t ->
+                    if (store.applyRemoteTariffs(t.acPriceTry, t.dcPriceTry, t.updatedAt)) {
+                        applied = true
+                    }
+                }
+                if (overrides.isNotEmpty()) {
+                    if (store.applyRemoteChargeOverrides(overrides) > 0) {
+                        applied = true
+                    }
+                }
+                if (applied) {
+                    AppLogger.i(TAG, "pricing push applied from server")
+                } else if (msg.tariffs == null && overrides.isEmpty()) {
+                    val cfg = CloudSyncStore.read(app)
+                    if (cfg.enabled && cfg.isConfigured) {
+                        performPricingSync(app, cfg)
+                    }
+                }
+            }.onFailure { AppLogger.w(TAG, "pricing push apply error: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    private fun performPricingSync(app: Context, cfg: CloudSyncSettings) {
+        val store = StatsStore(app)
+        val settings = store.settings()
+        val body = CloudSyncProtocol.buildPricingSyncRequestJson(
+            vin = cfg.vin.ifBlank { null },
+            settings = settings,
+            priceUpdatedAtMs = store.priceUpdatedAtMs(),
+            charges = store.history().charges,
+            overrideMeta = store.tariffOverrideMeta(),
+        )
+        val res = CloudSyncTransport.postGzip(
+            serverUrl = cfg.serverUrl,
+            path = CloudSyncTransport.PATH_PRICING_SYNC,
+            deviceKey = cfg.deviceKey,
+            jsonBody = body,
+            timeoutMs = 15_000,
+            maxResponseChars = 131_072,
+        )
+        if (!res.isSuccess) {
+            AppLogger.w(TAG, "pricing sync failed (code=${res.code}): ${res.error ?: "unknown"}")
+            return
+        }
+        val parsed = CloudSyncProtocol.parsePricingSyncResponse(res.body) ?: return
+        parsed.tariffs?.let { t ->
+            store.applyRemoteTariffs(t.acPriceTry, t.dcPriceTry, t.updatedAt)
+        }
+        if (parsed.chargeOverrides.isNotEmpty()) {
+            store.applyRemoteChargeOverrides(parsed.chargeOverrides)
+        }
+        AppLogger.i(TAG, "pricing sync ok (overrides=${parsed.chargeOverrides.size})")
     }
 
     @Synchronized

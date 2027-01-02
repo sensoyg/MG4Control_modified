@@ -406,10 +406,12 @@ class StatsFragment : Fragment() {
             prices.addView(numberRow(ctx, getString(R.string.stats_price_ac),
                 { fmt3(store.settings().priceAc) }) { value ->
                 store.saveSettings(store.settings().copy(priceAc = StatsSettings.clampPrice(value)))
+                com.mg4.control.cloudsync.CloudSyncManager.syncPricing(ctx)
             })
             prices.addView(numberRow(ctx, getString(R.string.stats_price_dc),
                 { fmt3(store.settings().priceDc) }) { value ->
                 store.saveSettings(store.settings().copy(priceDc = StatsSettings.clampPrice(value)))
+                com.mg4.control.cloudsync.CloudSyncManager.syncPricing(ctx)
             })
             // Enregistrée en km ; saisie et montrée dans l'unité choisie.
             val u = unite
@@ -716,10 +718,12 @@ class StatsFragment : Fragment() {
             unite = "${s.currency}/kWh",
             onEnregistrer = { valeur ->
                 store.overrideTariff(session.startMs, StatsSettings.clampPrice(valeur))
+                com.mg4.control.cloudsync.CloudSyncManager.syncPricing(requireContext())
                 render()
             },
             onDefaut = {
                 store.overrideTariff(session.startMs, null)
+                com.mg4.control.cloudsync.CloudSyncManager.syncPricing(requireContext())
                 render()
             },
         )
