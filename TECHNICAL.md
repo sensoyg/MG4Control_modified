@@ -4548,3 +4548,7 @@ analysis of battery heating on SWI69, and to **Geekice1** for the automation sou
     <img alt="Star history" src="https://api.star-history.com/svg?repos=slideen/mg4control&type=Date" width="600" />
   </picture>
 </a>
+
+## Send to MG (online)
+
+When the vehicle advertises `acceptsDestination` in WebSocket hello, the server can send a single pending HTTPS map URL for that VIN. With remote commands allowed and Garage Mode off, the client forwards only a form-encoded URL to DiPlay on loopback port 8765. Enable ABRP in DiPlay. No map link or device credential is logged. Only an HTTP 200 with DiPlay's OK response triggers a destination_ack. The last accepted ID prevents repeating a delivery if the acknowledgement is lost. Connection refusal during startup permits five delayed retries over 67 seconds. A later WebSocket hello requests another delivery while the destination remains valid. No periodic polling.

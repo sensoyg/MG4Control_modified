@@ -22,6 +22,13 @@ import com.mg4.control.stats.StatsStore
 import com.mg4.control.util.GarageMode
 import com.mg4.control.util.UserStorage
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
 
 /**
  * Adaptive 1 Hz telemetry collector + gzipped batch uploader + viewer-driven WebSocket live stream
@@ -80,6 +87,8 @@ object CloudSyncManager {
         }
     }
     private val wsClient = CloudSyncWsClient()
+    private val destinationLock = Mutex()
+    @Volatile private var latestDestination: String? = null
     @Volatile private var uploadGeneration = 0L
     @Volatile private var wsGeneration = 0L
 
@@ -282,6 +291,36 @@ object CloudSyncManager {
                     }
                 }
                 is IncomingWsMessage.Pong -> Unit
+                is IncomingWsMessage.Destination -> {
+                    latestDestination = msg.id
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val ctx = appContext ?: return@launch
+                        // DiPlay can start after the car connects. Retry only on connection refusal.
+                        for (waitMs in listOf(0L, 2000L, 5000L, 10000L, 20000L, 30000L)) {
+                            delay(waitMs)
+                            val done = destinationLock.withLock {
+                                if (!running || expectedGen != wsGeneration || connectionId != latestConnId ||
+                                    latestDestination != msg.id || GarageMode.isOn(ctx)) return@launch
+                                val cfg = CloudSyncStore.read(ctx)
+                                if (!cfg.enabled || !cfg.allowRemoteCommands ||
+                                    (cfg.vin.isNotBlank() && !cfg.vin.equals(msg.vin, ignoreCase = true))) return@launch
+                                val prefs = ctx.getSharedPreferences("destination", Context.MODE_PRIVATE)
+                                if (prefs.getString("lastId", null) != msg.id) {
+                                    when (DiPlayDestination.send(msg.url)) {
+                                        DiPlayDestination.Result.NOT_READY -> return@withLock false
+                                        DiPlayDestination.Result.FAILED -> return@launch
+                                        DiPlayDestination.Result.OK -> prefs.edit().putString("lastId", msg.id).apply()
+                                    }
+                                }
+                                if (expectedGen == wsGeneration && connectionId == latestConnId) {
+                                    wsClient.sendText(JSONObject().put("type", "destination_ack").put("id", msg.id).toString())
+                                }
+                                true
+                            }
+                            if (done) break
+                        }
+                    }
+                }
                 is IncomingWsMessage.PricingSync -> {
                     val ctx = appContext ?: return
                     if (!GarageMode.isOn(ctx)) {

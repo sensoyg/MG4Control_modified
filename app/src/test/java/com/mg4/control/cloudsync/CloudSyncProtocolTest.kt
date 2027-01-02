@@ -18,6 +18,18 @@ import org.robolectric.annotation.Config
 class CloudSyncProtocolTest {
 
     @Test
+    fun destinationPreservesEncodedMapLinks() {
+        val url = "https://maps.apple.com/?ll=40%2C30&name=A+B"
+        val json = JSONObject().put("type", "destination").put("id", "a".repeat(32))
+            .put("vin", "test").put("url", url)
+        val msg = CloudSyncProtocol.parseIncoming(json.toString()) as IncomingWsMessage.Destination
+        assertEquals("TEST", msg.vin)
+        assertEquals(url, msg.url)
+        assertNull(CloudSyncProtocol.parseIncoming(json.put("url", "file:///invalid").toString()))
+        assertTrue(JSONObject(CloudSyncProtocol.buildHelloJson("test", "1", true)).getBoolean("acceptsDestination"))
+    }
+
+    @Test
     fun buildWsUrlConvertsSchemesAndSanitizesLogs() {
         assertEquals(
             "wss://example.com/api/ingest/mg4control/ws",

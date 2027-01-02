@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INSTALL_PACKAGES" />
 
-    <application>
+    <application android:networkSecurityConfig="@xml/diplay_network_security">
 
         <!-- FileProvider pour ouvrir l'APK téléchargé (auto-update, online uniquement) -->
         <provider

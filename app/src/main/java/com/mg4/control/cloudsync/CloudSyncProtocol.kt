@@ -207,6 +207,7 @@ sealed class IncomingWsMessage {
         val command: String,
         val params: JSONObject,
     ) : IncomingWsMessage()
+    data class Destination(val id: String, val vin: String, val url: String) : IncomingWsMessage()
     data class PricingSync(
         val vin: String?,
         val tariffs: RemoteTariffs? = null,
@@ -335,6 +336,7 @@ object CloudSyncProtocol {
         }
         obj.put("version", version)
         obj.put("allowRemoteCommands", allowRemoteCommands)
+        obj.put("acceptsDestination", true)
         return obj.toString()
     }
 
@@ -408,6 +410,14 @@ object CloudSyncProtocol {
             "pong" -> {
                 val ts = if (obj.has("ts") && !obj.isNull("ts")) obj.optLong("ts", 0L) else 0L
                 IncomingWsMessage.Pong(ts = ts)
+            }
+            "destination" -> {
+                val id = obj.optString("id")
+                val vin = obj.optString("vin").trim().uppercase(Locale.US)
+                val url = obj.optString("url")
+                if (!id.matches(Regex("[a-f0-9]{32}")) || vin.isBlank() ||
+                    url.length > 4096 || !url.startsWith("https://")) return null
+                IncomingWsMessage.Destination(id, vin, url)
             }
             "pricing_sync" -> {
                 val vin = if (obj.has("vin") && !obj.isNull("vin")) {
