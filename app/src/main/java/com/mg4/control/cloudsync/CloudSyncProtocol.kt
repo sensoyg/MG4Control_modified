@@ -247,7 +247,7 @@ sealed class SafetyDecision {
 object CloudSyncProtocol {
     const val HEADER_DEVICE_KEY = "X-Device-Key"
     const val WS_PATH = "/api/ingest/mg4control/ws"
-    const val PROTOCOL_VERSION = "2.7.3.2"
+    const val PROTOCOL_VERSION = "2.7.3.3"
 
     const val REASON_REMOTE_COMMANDS_DISABLED = "remote_commands_disabled"
     const val REASON_VEHICLE_MOVING = "vehicle_moving"
